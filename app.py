@@ -203,9 +203,12 @@ with st.container(key="sec-tail"):
     with c_left:
         with st.expander("数据来源与清空"):
             if bootstrap.is_demo():
+                from core.qa_seed import EXTERNAL_QUESTIONS, SEED
+
                 st.markdown(
-                    "当前库是**示例数据**：30 条模拟答疑、4 条虚构学生线，"
-                    "用于演示流程与冷启动。不是真实访谈记录，也不会写成真实记录。"
+                    f"当前库是**示例数据**：{len(SEED)} 条答疑，其中 {len(EXTERNAL_QUESTIONS)} 条问题"
+                    "取自公开社区记录（已脱敏，非本人提问，界面已标注来源）；另有 4 条虚构学生线。"
+                    "整库用于演示流程与冷启动，不是真实访谈记录，也不会写成真实记录。"
                 )
                 ok = st.checkbox("我确认要清空示例数据（答疑与预演记录会一起删）")
                 if st.button("清空示例数据", disabled=not ok):

@@ -1,4 +1,4 @@
-"""录制前重置示例数据 —— 回到 30 条干净的初始状态。
+"""录制前重置示例数据 —— 回到干净的初始状态。
 
 为什么需要这个脚本
 ------------------
@@ -64,7 +64,7 @@ def snapshot() -> tuple[int, int, list[tuple[str, int]]]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="重置示例数据到 30 条干净状态")
+    ap = argparse.ArgumentParser(description="重置示例数据到干净状态")
     ap.add_argument("--yes", action="store_true", help="真的执行（不加只查看）")
     args = ap.parse_args()
 
@@ -83,17 +83,19 @@ def main() -> int:
             print(f"    {name}　{n} 条")
     print()
 
-    # 目标状态：陈同学 15 条（这是录像脚本里引用的数字）
-    clean = n_qa == 15 and n_reh <= 0
+    # 目标状态：总数等于 SEED 长度，且陈同学 15 条（录像脚本引用的就是这个数字）。
+    # 以前这里只写 n_qa == 15，把总条数当成了单个学生的条数，永远判不干净。
+    chen = next((n for name, n in per_student if name == "陈同学"), 0)
+    clean = n_qa == len(qa_seed.SEED) and chen == 15 and n_reh <= 0
     if clean:
-        print("已经是干净状态（陈同学 15 条、无预演记录），不用重置。")
+        print(f"已经是干净状态（共 {len(qa_seed.SEED)} 条、陈同学 15 条、无预演记录），不用重置。")
         return 0
 
     if not args.yes:
         print("要重置就加参数再跑一次：")
         print("  python scripts/reset_demo.py --yes")
         print()
-        print("会删掉上面这两个库文件，然后重新写入 30 条示例数据。")
+        print(f"会删掉上面这两个库文件，然后重新写入 {len(qa_seed.SEED)} 条示例数据。")
         print("预演记录、试录留下的问答，全部清空 —— 这些本来就是用来试的。")
         return 0
 

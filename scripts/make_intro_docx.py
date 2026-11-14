@@ -22,6 +22,11 @@ from docx.shared import Cm, Pt, RGBColor
 
 OUT = Path.home() / "Desktop" / "作品介绍.docx"
 
+# 脚本按 scripts/xxx.py 运行，仓库根不在 sys.path 里，读示例数据要先补上
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
 HEI = "微软雅黑"
 SONG = "宋体"
 INK = RGBColor(0x1A, 0x1A, 0x1A)
@@ -309,6 +314,12 @@ def build() -> None:
     commits = commit_count()
     tests = test_count()
 
+    # 示例库的条数同样现读，避免「文档说 30 条、库里 34 条」
+    from core.qa_seed import EXTERNAL_QUESTIONS, SEED
+
+    n_seed = len(SEED)
+    n_ext = len(EXTERNAL_QUESTIONS)
+
     # ══════════════════════════════════ 封面
     for _ in range(3):
         doc.add_paragraph()
@@ -421,7 +432,8 @@ def build() -> None:
         "（本场景取自系统内置示例数据，是按真实提问模式合成的典型情形，非真实访谈记录。"
         "合成所依据的问题类型来自公开社区 2004—2024 年间的毕设求助记录：问卷有效样本不足、"
         "访谈不知何时算够、题目被指「太大」、下发的源码跑不通、格式反复被打回——覆盖方法、"
-        "流程、工程三类卡点。引用时只保留问题本身，不含可识别个人的信息，"
+        "流程、工程三类卡点。引用时只保留问题本身，不含可识别个人的信息；"
+        f"其中 {n_ext} 条已作为示例记录接入系统，界面标注来源，见 7.3。"
         "来源清单与核实情况见 docs/真实提问候选清单.md。）",
         indent=False,
     )
@@ -664,6 +676,7 @@ def build() -> None:
             ["技术文档", "docs/技术文档.md", "含「一次被推翻的判断」整节，保留原结论"],
             ["部署与复现", "docs/部署说明.md", "验收清单与故障对照表"],
             ["回归测试", f"tests/（{tests} 条）", "断言设计承诺，而非函数返回值"],
+            ["提问来源", "docs/真实提问候选清单.md", "8 条已核实的公开提问、2 条仅作背景、三条使用纪律"],
         ],
         widths=[3.0, 5.0, 7.2],
     )
@@ -836,8 +849,9 @@ def build() -> None:
     )
 
     h2(doc, "7.3 已知边界")
-    bullet(doc, "示例数据由作者合成（4 条虚构学生线、30 条答疑），页面与文档均已标明，不伪装为真实采集；"
-                "问题类型参照公开社区的真实求助记录，但记录本身不是真实访谈或真实提交；")
+    bullet(doc, f"示例数据由作者合成（4 条虚构学生线、{n_seed} 条答疑），页面与文档均已标明，不伪装为真实采集；"
+                f"其中 {n_ext} 条问题取自公开社区记录并已脱敏，界面与沉淀库均标注来源，"
+                "这些记录不是真实访谈或真实提交；")
     bullet(doc, "要点判分为关键词匹配，属保守下限，同义表述可能漏判，界面固定提示「自查清单，非成绩单，可人工修正」；")
     bullet(doc, "演示版以身份切换代替登录，未实现密码与会话；接入学校统一认证时仅需替换一个函数；")
     bullet(doc, "云端 SQLite 为临时存储，容器重启后数据重置，由启动自愈逻辑重新载入示例；")

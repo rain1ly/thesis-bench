@@ -265,10 +265,10 @@ def _student_view(actor) -> None:
         if not rows:
             st.info("你还没有提过问题。")
             if qa_store.stats()["total"] == 0:
-                st.caption("库里一条数据都没有。可以先载入一批示例，把流程跑起来。")
-                if st.button("载入示例数据（30 条）", type="primary", key="load_seed_btn"):
-                    from core.qa_seed import load_seed
+                from core.qa_seed import SEED, load_seed
 
+                st.caption("库里一条数据都没有。可以先载入一批示例，把流程跑起来。")
+                if st.button(f"载入示例数据（{len(SEED)} 条）", type="primary", key="load_seed_btn"):
                     n = load_seed()
                     st.session_state["qa_flash"] = f"已载入 {n} 条示例答疑记录。"
                     st.rerun(scope="fragment")
@@ -289,6 +289,8 @@ def _student_view(actor) -> None:
                 ):
                     components.meta_line([r.stage, r.audience, r.created_at, r.status])
                     st.markdown(f"**问题**　{r.question}")
+                    if r.is_external:
+                        st.caption(f"来源：{r.source}　·　非本人提问，仅用于演示")
                     if r.final_answer:
                         st.markdown(f"**答复**　{r.final_answer}")
                         if r.reviewer_note:
@@ -313,6 +315,7 @@ def _student_view(actor) -> None:
                             "问题": r.question[:46],
                             "答复": r.final_answer[:46],
                             "提问者": r.student,
+                            "来源": r.source or "系统内记录",
                             "时间": r.created_at,
                         }
                         for r in shown
@@ -415,6 +418,7 @@ def _teacher_view(actor) -> None:
                                 "分类": d.category,
                                 "可见性": d.visibility,
                                 "问题": d.question[:40],
+                                "来源": d.source or "—",
                                 "状态": d.status,
                                 "答复": (d.final_answer[:40] or "—"),
                                 "时间": d.created_at,

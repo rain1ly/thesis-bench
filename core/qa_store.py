@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS qa (
     category      TEXT NOT NULL DEFAULT '论文写作',
     visibility    TEXT NOT NULL DEFAULT '公开',
     assigned_to   TEXT NOT NULL DEFAULT '',
-    thesis_title  TEXT NOT NULL DEFAULT ''
+    thesis_title  TEXT NOT NULL DEFAULT '',
+    source        TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_qa_student ON qa(student);
 CREATE INDEX IF NOT EXISTS idx_qa_status  ON qa(status);
@@ -70,6 +71,9 @@ MIGRATE_COLUMNS = (
     ("visibility", "TEXT NOT NULL DEFAULT '公开'"),
     ("assigned_to", "TEXT NOT NULL DEFAULT ''"),
     ("thesis_title", "TEXT NOT NULL DEFAULT ''"),
+    # source：这条问题是学生真问的，还是从公开社区摘来的示例。
+    # 空字符串 = 系统内记录；非空 = 外部来源说明，界面必须显示出来。
+    ("source", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -97,6 +101,7 @@ class QARecord:
     visibility: str = "公开"
     assigned_to: str = ""
     thesis_title: str = ""
+    source: str = ""
 
     @property
     def final_answer(self) -> str:
@@ -117,6 +122,14 @@ class QARecord:
         if self.assigned_to:
             return f"指定 {self.assigned_to}"
         return "公开池（任何老师可接）"
+
+    @property
+    def is_external(self) -> bool:
+        """问题来自公开社区摘录，而不是这个学生本人提的。
+
+        这类记录必须在界面上标出来 —— 挂名演示可以，冒充真提问不行。
+        """
+        return bool(self.source)
 
 
 def _now() -> str:
@@ -149,6 +162,7 @@ def add_question(
     visibility: str = "公开",
     assigned_to: str = "",
     thesis_title: str = "",
+    source: str = "",
     db_path: str | Path | None = None,
 ) -> int:
     if visibility not in VISIBILITIES:
@@ -158,8 +172,8 @@ def add_question(
     with session(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO qa (student, stage, question, ai_draft, tags, category,"
-            " visibility, assigned_to, thesis_title, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " visibility, assigned_to, thesis_title, source, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 student.strip(),
                 stage,
@@ -170,6 +184,7 @@ def add_question(
                 visibility,
                 assigned_to.strip(),
                 thesis_title.strip(),
+                source.strip(),
                 _now(),
             ),
         )

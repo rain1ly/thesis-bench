@@ -67,7 +67,7 @@ streamlit run app.py
 
 浏览器打开 `http://localhost:8501`。
 
-第一次打开时答疑库会自动载入 30 条示例数据（虚构学生，页面会标明来源），
+第一次打开时答疑库会自动载入 34 条示例数据（虚构学生，页面会标明来源），
 所以不用先做任何准备工作就能看到完整流程。清空入口在首页。
 
 ## 目录结构
@@ -84,7 +84,7 @@ core/parser.py              docx → 章节树 + 元信息
 core/checker.py             ② 规则检查，确定性，不调模型
 core/qa_store.py            答疑存储 + 重复检测 + 学生/教师档案 + 幂等迁移
 core/identity.py            身份切换 + 可见性规则（公开 / 隐私 / 公开池），纯函数
-core/qa_seed.py             30 条模拟答疑（4 条学生线，幂等载入）
+core/qa_seed.py             34 条示例答疑（4 条学生线，其中 4 条问题取自公开社区，幂等载入）
 core/rehearsal.py           ③ 风险画像 / 题库 / 出题 / 要点覆盖判分，纯确定性
 core/rehearsal_store.py     预演记录 SQLite 存储，重答留痕
 core/bootstrap.py           启动自愈：空库自动载入示例，并保证清空后不会自己长回来
