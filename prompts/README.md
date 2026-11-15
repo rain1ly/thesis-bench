@@ -8,8 +8,8 @@
 
 | 文件 | 对应代码 | 用途 |
 |---|---|---|
-| `答疑台-起草.md` | `pages/1_答疑台.py` → `SYSTEM_PROMPT` | 学生提问后起草答复草稿 |
-| `预演台-追问.md` | `pages/4_预演台.py` → `SYSTEM_FOLLOWUP` | 答辩预演中扮演评委追问 |
+| `答疑台-起草.md` | `ui/sections.py` → `SYSTEM_PROMPT` | 学生提问后起草答复草稿 |
+| `预演台-追问.md` | `ui/sections.py` → `SYSTEM_FOLLOWUP` | 答辩预演中扮演评委追问 |
 | `约束来历.md` | —— | 每条约束对应的问题，以及哪些是实测确认、哪些是设计预判 |
 
 ## 三条原则

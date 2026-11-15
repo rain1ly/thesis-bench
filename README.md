@@ -74,11 +74,10 @@ streamlit run app.py
 
 ```
 app.py                      总览：三层链条状态 + 闭环说明 + 数据来源与清空
-pages/1_答疑台.py            ① 学生端：提问 / 我的问题 / 公开问答
-pages/2_老师端.py            ① 老师端：待办 / 我的学生 / 沉淀库
-pages/3_写作台.py            ② 诊断：上传 docx → 问题清单 → 章节字数分布
-pages/4_预演台.py            ③ 预演：风险画像 / 出题 / 作答自评 / 复盘轨迹
-pages/9_环境自检.py          密钥四态诊断与连通性测试
+ui/home_view.py             首页整块 HTML（切角 / 三段链条 / 覆盖圆环 / 待办队列）
+ui/sections.py              三个功能区（各套 @st.fragment）+ 环境自检尾栏
+ui/components.py            顶栏 / 身份弹层 / 导航 / 块页眉
+ui/theme.py                 设计 token 与全部 CSS
 core/schemas.py             数据模型，不含逻辑
 core/parser.py              docx → 章节树 + 元信息
 core/checker.py             ② 规则检查，确定性，不调模型
