@@ -290,6 +290,37 @@ hr { border-color: var(--tb-line); margin: 1.4rem 0; }
   border-top: 2px solid var(--tb-ink);
   padding-top: clamp(8px, 0.9vw, 12px);
 }
+/* ── 区块入场：等价 AnimatedContent 的 trigger=scroll ─────────────────
+   为什么不用 GSAP：浏览器的 animation-timeline: view() 就是干这件事的 ——
+   零依赖、跟着真实滚动位置走、不参与 Streamlit 的重跑。
+   对应参数：distance 26px / 初始 opacity 0 / blur 0 / threshold 约 10% / once。
+   子元素错峰不用 JS，靠 animation-range 起点错开 3% 模拟 stagger。 */
+.tb-sechead {
+  animation: tb-rise linear both;
+  animation-timeline: view();
+  animation-range: entry 8% cover 26%;
+}
+.tb-sechead > * {
+  animation: tb-rise-child linear both;
+  animation-timeline: view();
+  animation-range: entry 8% cover 24%;
+}
+.tb-sechead > :nth-child(1) { animation-range: entry 6% cover 21%; }
+.tb-sechead > :nth-child(2) { animation-range: entry 9% cover 24%; }
+.tb-sechead > :nth-child(3) { animation-range: entry 12% cover 27%; }
+/* 不用 blur：4px 的中文模糊是花屏感，不是"对焦"。AnimatedContent 默认也是 blur=0 */
+@keyframes tb-rise {
+  from { opacity: 0; transform: translateY(26px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes tb-rise-child {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tb-sechead, .tb-sechead > * { animation: none; }
+}
+
 .sh-top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .sh-no {
   font-family: __MONO__;

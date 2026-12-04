@@ -29,10 +29,16 @@ def _letters(text: str, cls: str = "lt") -> str:
     CSS 没有「按字符」选择器；JS 又进不来（st.markdown 会剥掉 <script>）。
     唯一稳的做法是渲染前就把字拆好，再用 --i 给每个字一个延迟。
     """
-    return "".join(
-        f'<span class="{cls}" data-ch="{_e(ch)}" style="--i:{i}">{_e(ch)}</span>'
-        for i, ch in enumerate(text)
-    )
+    out: list[str] = []
+    for i, ch in enumerate(text):
+        c = _e(ch)
+        # 三个方点 + 一个字母标签，全部绝对定位，不占布局
+        out.append(
+            f'<span class="{cls}" data-ch="{c}" style="--i:{i}">'
+            '<i class="sp"></i><i class="sp"></i><i class="sp"></i>'
+            f'<b class="lb">{c}</b>{c}</span>'
+        )
+    return "".join(out)
 
 
 CSS = """
@@ -89,29 +95,39 @@ CSS = """
   -webkit-text-stroke: clamp(1px, 0.11vw, 1.6px) #111111;
 }
 
-/* ── THESIS 逐字虚线轮廓扫描（借 TechText 的「实心字→虚线矢量轮廓」）───────
-   为什么只做 s1、不做 s2：s2 本来就是描边，轮廓再变轮廓没有对比。
-   为什么没有鼠标交互：st.markdown 会剥掉 <script>，指针跟随做不了；
-   而 TechText 的辨识度在「轮廓 + 虚线」本身，扫过一遍足够读懂，
-   现场演示时也没人会把鼠标放到字母上划。
-   虚线怎么来的：填充设透明，只留 text-stroke，再用一条斜向
-   repeating-linear-gradient 当遮罩把描边切成短划 —— 遮罩不作用于透明填充，
-   所以只有轮廓被切断，字腔是空的。 */
-.cv-ttl .s1 .lt {
+/* ── 标题逐字扫描（照 TechText 原版观感，去掉指针交互）────────────────
+   TechText 有六件东西：实心字→虚线轮廓、选择框、字母标签、闪烁方点、
+   idle 扫过、可拖拽。除拖拽（要 JS）外全部用 CSS 复刻：
+     · 虚线轮廓：撤掉填充、只留 text-stroke，再用斜向 repeating-linear-gradient
+       当遮罩把描边切成短划 —— 遮罩不作用于透明填充，所以字腔是空的
+     · 选择框：::before 画细方框，逐字错峰 → 看起来像框在往右跳一格
+     · 标签：.lb 小字标字母，不标 px（字号是 clamp 的，标死就是撒谎）
+     · 方点：.sp 三个小方块，各自闪
+   节奏 7.2s：0–5% 实心，11% 转虚线，虚线挂到 72%，80% 回实心。
+   虚线占六成时间，标题大部分时候是轮廓状态。 */
+.cv-ttl .lt {
   position: relative;
   display: inline-block;
-  /* 实心字本身也要跟着变透明，否则描边压在实心字上、同色看不出区别。
-     TechText 的本质就是「填充撤掉、只留轮廓」，所以这一层不能省。 */
-  animation: tb-tech-fill 6.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  animation-delay: calc(var(--i) * 0.11s);
+  animation: tb-fill 7.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: calc(var(--i) * 0.5s);
 }
-@keyframes tb-tech-fill {
-  0%, 6%     { color: #111111; }
-  11%        { color: transparent; }
-  30%        { color: transparent; }
-  40%, 100%  { color: #111111; }
+@keyframes tb-fill {
+  0%, 5%    { color: #111111; }
+  11%       { color: transparent; }
+  72%       { color: transparent; }
+  80%, 100% { color: #111111; }
 }
-.cv-ttl .s1 .lt::after {
+/* s2 原本就是描边字，要淡掉的是描边色，不是填充 */
+.cv-ttl .s2 .lt { animation-name: tb-stroke; }
+@keyframes tb-stroke {
+  0%, 5%    { -webkit-text-stroke-color: #111111; }
+  11%       { -webkit-text-stroke-color: transparent; }
+  72%       { -webkit-text-stroke-color: transparent; }
+  80%, 100% { -webkit-text-stroke-color: #111111; }
+}
+
+/* 虚线版字：与填充/描边同起同落 */
+.cv-ttl .lt::after {
   content: attr(data-ch);
   position: absolute;
   inset: 0;
@@ -121,18 +137,83 @@ CSS = """
   mask-image: repeating-linear-gradient(118deg, #000 0 3.5px, transparent 3.5px 6.5px);
   opacity: 0;
   pointer-events: none;
-  animation: tb-tech 6.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  animation-delay: calc(var(--i) * 0.11s);
+  animation: tb-dash 7.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: calc(var(--i) * 0.5s);
 }
-@keyframes tb-tech {
-  0%, 5%    { opacity: 0; clip-path: inset(-14% 100% -14% 0); }
-  11%       { opacity: 1; clip-path: inset(-14% 0 -14% 0); }
-  30%       { opacity: 1; clip-path: inset(-14% 0 -14% 0); }
-  38%, 100% { opacity: 0; clip-path: inset(-14% 0 -14% 0); }
+@keyframes tb-dash {
+  0%, 5%    { opacity: 0; clip-path: inset(-16% 100% -16% 0); }
+  11%       { opacity: 1; clip-path: inset(-16% 0 -16% 0); }
+  72%       { opacity: 1; }
+  78%, 100% { opacity: 0; }
 }
-/* 系统开了「减少动效」就别扫了，直接留实心字 */
+
+/* 选择框：只亮一格就走，不是整块亮起 */
+.cv-ttl .lt::before {
+  content: "";
+  position: absolute;
+  inset: -5% -3%;
+  border: 1px solid #111111;
+  opacity: 0;
+  pointer-events: none;
+  animation: tb-frame 7.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: calc(var(--i) * 0.5s);
+}
+@keyframes tb-frame {
+  0%, 2%    { opacity: 0; transform: translateY(2px); }
+  5.5%      { opacity: 0.9; transform: translateY(0); }
+  10.5%     { opacity: 0.9; }
+  15%, 100% { opacity: 0; }
+}
+
+/* 字母标签 */
+.cv-ttl .lb {
+  position: absolute;
+  left: 3%;
+  bottom: 3%;
+  font-family: __MONO__;
+  font-size: clamp(7px, 0.62vw, 8.5px);
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  color: #111111;
+  opacity: 0;
+  pointer-events: none;
+  animation: tb-frame 7.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: calc(var(--i) * 0.5s);
+}
+
+/* 闪烁方点：三个，各自错开 */
+.cv-ttl .sp {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  background: #111111;
+  opacity: 0;
+  pointer-events: none;
+  animation: tb-speck 7.2s linear infinite;
+}
+.cv-ttl .sp:nth-of-type(1) { left: 6%;  top: -10%; animation-delay: calc(var(--i) * .5s + .10s); }
+.cv-ttl .sp:nth-of-type(2) { left: 78%; top: 14%;  animation-delay: calc(var(--i) * .5s + .45s); }
+.cv-ttl .sp:nth-of-type(3) { left: 40%; top: 94%;  animation-delay: calc(var(--i) * .5s + .80s); }
+@keyframes tb-speck {
+  0%, 4%    { opacity: 0; }
+  7%        { opacity: 1; }
+  11%       { opacity: 0; }
+  14%       { opacity: 0.8; }
+  18%, 100% { opacity: 0; }
+}
+
+/* 系统开了「减少动效」就一律停：留实心字，辅助元素全隐 */
 @media (prefers-reduced-motion: reduce) {
-  .cv-ttl .s1 .lt::after { animation: none; opacity: 0; }
+  .cv-ttl .lt,
+  .cv-ttl .lt::before,
+  .cv-ttl .lt::after,
+  .cv-ttl .lb,
+  .cv-ttl .sp { animation: none !important; }
+  .cv-ttl .lt::before,
+  .cv-ttl .lt::after,
+  .cv-ttl .lb,
+  .cv-ttl .sp { opacity: 0; }
 }
 
 /* 黄块 + 副标 */
@@ -409,7 +490,7 @@ def render(
     BUILD <b>{_e(build)}</b>
   </div>
   <div class="cv-body">
-    <div class="cv-ttl"><span class="s1">{_letters("THESIS")}</span><span class="s2">-BENCH</span></div>
+    <div class="cv-ttl"><span class="s1">{_letters("THESIS")}</span><span class="s2">-{_letters("BENCH")}</span></div>
     <div class="cv-sub">
       <span class="hl">论文工坊</span>
       <span class="tag">// interface for advising ／ 写出来之前 · 先知道卡在哪</span>
