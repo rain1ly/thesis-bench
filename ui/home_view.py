@@ -22,6 +22,19 @@ def _e(v: object) -> str:
     return _html.escape(str(v), quote=True)
 
 
+def _letters(text: str, cls: str = "lt") -> str:
+    """把一串字母拆成逐字 span，供 CSS 做逐字错峰动画。
+
+    为什么在 Python 侧拆、而不是让 CSS 自己拆：
+    CSS 没有「按字符」选择器；JS 又进不来（st.markdown 会剥掉 <script>）。
+    唯一稳的做法是渲染前就把字拆好，再用 --i 给每个字一个延迟。
+    """
+    return "".join(
+        f'<span class="{cls}" data-ch="{_e(ch)}" style="--i:{i}">{_e(ch)}</span>'
+        for i, ch in enumerate(text)
+    )
+
+
 CSS = """
 <style>
 .cv {
@@ -74,6 +87,52 @@ CSS = """
 .cv-ttl .s2 {
   color: transparent;
   -webkit-text-stroke: clamp(1px, 0.11vw, 1.6px) #111111;
+}
+
+/* ── THESIS 逐字虚线轮廓扫描（借 TechText 的「实心字→虚线矢量轮廓」）───────
+   为什么只做 s1、不做 s2：s2 本来就是描边，轮廓再变轮廓没有对比。
+   为什么没有鼠标交互：st.markdown 会剥掉 <script>，指针跟随做不了；
+   而 TechText 的辨识度在「轮廓 + 虚线」本身，扫过一遍足够读懂，
+   现场演示时也没人会把鼠标放到字母上划。
+   虚线怎么来的：填充设透明，只留 text-stroke，再用一条斜向
+   repeating-linear-gradient 当遮罩把描边切成短划 —— 遮罩不作用于透明填充，
+   所以只有轮廓被切断，字腔是空的。 */
+.cv-ttl .s1 .lt {
+  position: relative;
+  display: inline-block;
+  /* 实心字本身也要跟着变透明，否则描边压在实心字上、同色看不出区别。
+     TechText 的本质就是「填充撤掉、只留轮廓」，所以这一层不能省。 */
+  animation: tb-tech-fill 6.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: calc(var(--i) * 0.11s);
+}
+@keyframes tb-tech-fill {
+  0%, 6%     { color: #111111; }
+  11%        { color: transparent; }
+  30%        { color: transparent; }
+  40%, 100%  { color: #111111; }
+}
+.cv-ttl .s1 .lt::after {
+  content: attr(data-ch);
+  position: absolute;
+  inset: 0;
+  color: transparent;
+  -webkit-text-stroke: clamp(1px, 0.1vw, 1.5px) #111111;
+  -webkit-mask-image: repeating-linear-gradient(118deg, #000 0 3.5px, transparent 3.5px 6.5px);
+  mask-image: repeating-linear-gradient(118deg, #000 0 3.5px, transparent 3.5px 6.5px);
+  opacity: 0;
+  pointer-events: none;
+  animation: tb-tech 6.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: calc(var(--i) * 0.11s);
+}
+@keyframes tb-tech {
+  0%, 5%    { opacity: 0; clip-path: inset(-14% 100% -14% 0); }
+  11%       { opacity: 1; clip-path: inset(-14% 0 -14% 0); }
+  30%       { opacity: 1; clip-path: inset(-14% 0 -14% 0); }
+  38%, 100% { opacity: 0; clip-path: inset(-14% 0 -14% 0); }
+}
+/* 系统开了「减少动效」就别扫了，直接留实心字 */
+@media (prefers-reduced-motion: reduce) {
+  .cv-ttl .s1 .lt::after { animation: none; opacity: 0; }
 }
 
 /* 黄块 + 副标 */
@@ -350,7 +409,7 @@ def render(
     BUILD <b>{_e(build)}</b>
   </div>
   <div class="cv-body">
-    <div class="cv-ttl"><span class="s1">THESIS</span><span class="s2">-BENCH</span></div>
+    <div class="cv-ttl"><span class="s1">{_letters("THESIS")}</span><span class="s2">-BENCH</span></div>
     <div class="cv-sub">
       <span class="hl">论文工坊</span>
       <span class="tag">// interface for advising ／ 写出来之前 · 先知道卡在哪</span>
