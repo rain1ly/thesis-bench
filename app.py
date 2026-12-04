@@ -24,7 +24,7 @@ import streamlit as st
 
 from core import bootstrap, identity, qa_store, rehearsal, rehearsal_store
 from core.ai_client import load_config, ping
-from ui import components, home_view, sections, theme
+from ui import components, cursor, home_view, sections, theme
 
 ROOT = Path(__file__).resolve().parent
 
@@ -243,3 +243,7 @@ with st.container(key="sec-tail"):
         "论文工坊 · ThesisBench ｜ 演示版：身份切换代替登录，生产环境接学校统一认证　·　"
         "数据为示例数据，页面已标明"
     )
+
+# 目标光标（TargetCursor 的 1:1 版）：借一个高度为 0 的同源 iframe 往父页面注入覆盖层。
+# 放在最后，是因为它只影响交互表现，不影响任何取数逻辑；注入失败会静默退回系统光标。
+cursor.mount()

@@ -279,49 +279,9 @@ CSS = """
 .cv-node:link, .cv-node:visited { color: #111111 !important; }
 .cv-node:hover .n-name { box-shadow: inset 0 -.28em 0 0 #F5E027; }
 
-/* ── 悬停锁定框（借 TargetCursor 的锁定态，纯 CSS 版）────────────────
-   原组件是四角准星跟着鼠标跑、经过元素时收缩吸附。跟随那半做不了
-   （要接管整页绘制，Streamlit 只给 iframe）；锁定这半可以：
-   四角括号贴在元素上、上方浮出标签，视觉和组件锁定瞬间一致。
-   四角用 8 条渐变画，不额外加 DOM；标签走 attr(data-cursor-label)，
-   加标注只改 HTML 属性，不用动 CSS。 */
-.cv-node {
-  position: relative;
-}
-.cv-node::before {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity .14s ease, inset .18s cubic-bezier(.3, .9, .2, 1);
-  background:
-    linear-gradient(#E30613, #E30613) 0 0 / 10px 2px no-repeat,
-    linear-gradient(#E30613, #E30613) 0 0 / 2px 10px no-repeat,
-    linear-gradient(#E30613, #E30613) 100% 0 / 10px 2px no-repeat,
-    linear-gradient(#E30613, #E30613) 100% 0 / 2px 10px no-repeat,
-    linear-gradient(#E30613, #E30613) 0 100% / 10px 2px no-repeat,
-    linear-gradient(#E30613, #E30613) 0 100% / 2px 10px no-repeat,
-    linear-gradient(#E30613, #E30613) 100% 100% / 10px 2px no-repeat,
-    linear-gradient(#E30613, #E30613) 100% 100% / 2px 10px no-repeat;
-}
-.cv-node:hover::before { opacity: 1; inset: -8px; }
-.cv-node::after {
-  content: attr(data-cursor-label);
-  position: absolute;
-  left: -4px;
-  top: -22px;
-  font-family: __MONO__;
-  font-size: clamp(7px, 0.6vw, 9px);
-  letter-spacing: 0.14em;
-  color: #E30613;
-  opacity: 0;
-  transform: translateY(3px);
-  pointer-events: none;
-  white-space: nowrap;
-  transition: opacity .14s ease, transform .18s ease;
-}
-.cv-node:hover::after { opacity: 1; transform: none; }
+/* 悬停锁定框改由 ui/cursor.py 在父页面绘制（四角准星会跟随鼠标），
+   这里不再用 CSS 画一份，否则两套框会同时出现。
+   节点仍需保留 data-cursor-label 属性 —— 它是新版光标的锁定目标与标签来源。 */
 .n-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
 .n-no {
   font-family: __MONO__; font-size: clamp(8px, 0.72vw, 10px);
