@@ -293,32 +293,40 @@ hr { border-color: var(--tb-line); margin: 1.4rem 0; }
 /* ── 区块入场：等价 AnimatedContent 的 trigger=scroll ─────────────────
    为什么不用 GSAP：浏览器的 animation-timeline: view() 就是干这件事的 ——
    零依赖、跟着真实滚动位置走、不参与 Streamlit 的重跑。
-   对应参数：distance 26px / 初始 opacity 0 / blur 0 / threshold 约 10% / once。
-   子元素错峰不用 JS，靠 animation-range 起点错开 3% 模拟 stagger。 */
-.tb-sechead {
+   挂在整个区块容器上（st.container(key="sec-*") 会渲染成 .st-key-sec-*），
+   而不是只挂扉页 —— 只动一行小标题，肉眼根本看不出来。
+   range 用固定长度（entry 100px → 380px），且起点要往里挪：
+   从 entry 0 起跑的话，动画在元素还在视口下沿时就播完了，人根本看不到。 */
+.st-key-sec-qa,
+.st-key-sec-writing,
+.st-key-sec-rehearsal {
   animation: tb-rise linear both;
   animation-timeline: view();
-  animation-range: entry 8% cover 26%;
+  animation-range: entry 100px entry 380px;
 }
+/* 扉页三件（编号 / 标题 / meta）再错开一点，模拟 stagger */
 .tb-sechead > * {
   animation: tb-rise-child linear both;
   animation-timeline: view();
-  animation-range: entry 8% cover 24%;
+  animation-range: entry 140px entry 430px;
 }
-.tb-sechead > :nth-child(1) { animation-range: entry 6% cover 21%; }
-.tb-sechead > :nth-child(2) { animation-range: entry 9% cover 24%; }
-.tb-sechead > :nth-child(3) { animation-range: entry 12% cover 27%; }
-/* 不用 blur：4px 的中文模糊是花屏感，不是"对焦"。AnimatedContent 默认也是 blur=0 */
+.tb-sechead > :nth-child(1) { animation-range: entry 120px entry 390px; }
+.tb-sechead > :nth-child(2) { animation-range: entry 140px entry 420px; }
+.tb-sechead > :nth-child(3) { animation-range: entry 160px entry 450px; }
 @keyframes tb-rise {
-  from { opacity: 0; transform: translateY(26px); }
+  from { opacity: 0; transform: translateY(56px); }
   to   { opacity: 1; transform: none; }
 }
+/* 不用 blur：4px 的中文模糊是花屏感，不是"对焦"。AnimatedContent 默认也是 blur=0 */
 @keyframes tb-rise-child {
-  from { opacity: 0; transform: translateY(14px); }
+  from { opacity: 0; transform: translateY(18px); }
   to   { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tb-sechead, .tb-sechead > * { animation: none; }
+  .st-key-sec-qa,
+  .st-key-sec-writing,
+  .st-key-sec-rehearsal,
+  .tb-sechead > * { animation: none; }
 }
 
 .sh-top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
