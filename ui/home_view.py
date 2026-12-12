@@ -451,7 +451,7 @@ def render(
         if i:
             nodes.append('<div class="n-arrow">→</div>')
         nodes.append(
-            f'<a class="cv-node" href="{_e(n.get("href", "#"))}"'
+            f'<a class="cv-node" href="{_e(n.get("href", "#"))}" data-fx="magnet"'
             f' data-cursor-label="{_e(n.get("no", ""))} ／ {_e(n.get("name", ""))}">'
             f'<div class="n-head"><span class="n-no">{_e(n.get("no", ""))}</span>'
             f'<span class="n-en">{_e(n.get("en", ""))}</span></div>'
@@ -516,7 +516,7 @@ def render(
                 stroke-linecap="butt" transform="rotate(-90 52 52)"/>
         <text x="52" y="52" text-anchor="middle" dominant-baseline="central"
               font-size="26" font-weight="900" fill="#111111"
-              font-family="__MONO__">{coverage}</text>
+              font-family="__MONO__" data-fx="countup" data-to="{coverage}">{coverage}</text>
       </svg>
     </div>
     <div class="r-foot">LOWER BOUND ／ 可人工修正</div>

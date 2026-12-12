@@ -24,7 +24,7 @@ import streamlit as st
 
 from core import bootstrap, identity, qa_store, rehearsal, rehearsal_store
 from core.ai_client import load_config, ping
-from ui import components, cursor, home_view, sections, theme
+from ui import components, cursor, fx, home_view, sections, theme
 
 ROOT = Path(__file__).resolve().parent
 
@@ -247,3 +247,7 @@ with st.container(key="sec-tail"):
 # 目标光标（TargetCursor 的 1:1 版）：借一个高度为 0 的同源 iframe 往父页面注入覆盖层。
 # 放在最后，是因为它只影响交互表现，不影响任何取数逻辑；注入失败会静默退回系统光标。
 cursor.mount()
+
+# 特效运行时：magnet / countup 等按 data-fx 在父页面初始化，
+# 切身份后由 MutationObserver 自动重绑。?fx=off 可整站关闭。
+fx.mount()
