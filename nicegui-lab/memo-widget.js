@@ -107,9 +107,19 @@
   }
 
   /* ── 挂载 ─────────────────────────────────────────────────────────── */
+  /* 切身份会重建 .memo-root，球/卡却挂在 body 上不跟着走 —— 不清理的话
+     每切一次就多一个球。挂载前先拆掉「根已失联」的旧实例（含全局监听器）。 */
+  var REGISTRY = [];
+
   function mount(root) {
     if (root.__memoBound) return;
     root.__memoBound = 1;
+    for (var r = REGISTRY.length - 1; r >= 0; r--) {
+      if (!REGISTRY[r].root.isConnected) REGISTRY[r].destroy();
+    }
+    REGISTRY.length = 0;
+    REGISTRY.push({ root: root, destroy: null });
+    var self = REGISTRY[0];
     var data = { items: [], side: 'right', topFrac: 0.62 };
     var raw = root.getAttribute('data-memo');
     if (raw) {
@@ -272,14 +282,16 @@
         input.blur();
       }
     }
-    window.addEventListener('keydown', function (e) {
+    function onEscKey(e) {
       if (e.key === 'Escape' && open) setOpen(false);
-    });
-    document.addEventListener('pointerdown', function (e) {
+    }
+    function onDocDown(e) {
       if (!open) return;
       if (card.contains(e.target) || ball.contains(e.target)) return;
       setOpen(false);
-    });
+    }
+    window.addEventListener('keydown', onEscKey);
+    document.addEventListener('pointerdown', onDocDown);
 
     /* ── 球的拖拽 + 吸附 ── */
     var grip = null;
@@ -343,15 +355,27 @@
       if (popStop) popStop();
       popStop = spring(function (v) { pop = v; applyPop(); }, pop, target, 0, 0.22, 0.35);
     }
-    window.addEventListener('pointermove', function (e) {
+    function onHotMove(e) {
       if (grip) return;                       // 拖拽中不抢
       var r = ball.getBoundingClientRect();
       var d = Math.hypot(e.clientX - (r.left + r.width / 2),
                          e.clientY - (r.top + r.height / 2));
       setPop(open || d < 110 ? 1 : 0);
-    });
+    }
+    window.addEventListener('pointermove', onHotMove);
 
     window.addEventListener('resize', placeBall);
+
+    /* 旧实例清理：球/卡从 body 摘掉 + 摘掉全局监听，不摘就是泄漏+闹鬼 */
+    self.destroy = function () {
+      ball.remove();
+      card.remove();
+      window.removeEventListener('pointermove', onHotMove);
+      window.removeEventListener('keydown', onEscKey);
+      window.removeEventListener('resize', placeBall);
+      document.removeEventListener('pointerdown', onDocDown);
+    };
+
     placeBall();
     rebuild();
   }
