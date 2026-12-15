@@ -4,6 +4,10 @@
 
 学位论文导学协同系统　·　2026 第九届传智杯 AI 创新应用挑战赛（个人赛 · B 组）
 
+> **主入口已切换为 NiceGUI 版：[nicegui-lab/](nicegui-lab/)（2026-12-15 起）。**
+> 启动：`cd nicegui-lab && pip install -r requirements.txt && python app.py`。
+> 下文描述的 v1.x Streamlit 版已整体归档至 [_archive_streamlit/](_archive_streamlit/)，仅作历史参考。
+
 完整设计说明见 **[docs/技术文档.md](docs/技术文档.md)**：架构决策、AI 边界、实测记录与局限清单。
 
 ---

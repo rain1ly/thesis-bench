@@ -1,0 +1,1683 @@
+/* 论文工坊 · NiceGUI 版 —— 设计系统移植
+ * 目标：不给「换框架」这件事化妆，仍然用原来那套 token：
+ * 纸底 #F2F1EC / 卡片纯白 / 2px 黑框 / 右上切角 / 一个信号红 #E30613。
+ * 差别只在于：这里不再需要跟框架抢样式，因为 DOM 是我们自己的。
+ */
+:root {
+--ink: #111111;
+  --ink-2: #3D3D3D;
+  --ink-3: #6B6B6B;
+  --line: #D9D7D0;
+  --line-soft: #E4E2DB;
+  --bg: #F2F1EC;
+  --surface: #FFFFFF;
+  --red: #E30613;
+  --yellow: #F5E027;
+  --green: #1F6B3A;
+  --amber: #8A5A00;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
+          "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+}
+/* ── 左侧竖排导航：LineSidebar（按组件源码逐值实现）──────────────────
+   props：proximityRadius 100 / maxShift 30 / markerLength 60 / markerGap 0
+          tickScale 0.5 / itemGap 20 / fontSize 1.1rem / smoothing 100ms / falloff smooth
+   结构：nav 左内边距留出 60px 标尺槽 → ul 竖排 → li 相对定位，
+   标尺线绝对定位在 li 左侧，项与项之间用 li::after 画短刻度（最后一项没有）。
+   所有随动由一个 `--effect`（0→1）驱动：颜色 color-mix、长度 scaleX、位移 translateX。
+   颜色取本设计系统的：accent = 红（当前项 / 邻近项的强调色），marker = 灰。 */
+.layout { display: grid; grid-template-columns: 1fr; align-items: start; }
+
+@media (min-width: 1150px) {
+  .layout { grid-template-columns: 240px minmax(0, 1fr); gap: 26px; }
+  /* 竖栏整体在视口里竖直居中：sticky 撑满「顶栏以下」的高度，再用 flex 居中 nav。
+     想要贴顶就删掉 height / display / align-items 这三行，恢复 top:84px 的旧行为。 */
+  .rail {
+    position: sticky; top: 84px;
+    height: calc(100vh - 104px);
+    display: flex; align-items: center;
+    /* 整根栏（尺子 + 编号 + 名称）再往左压一点，尺子背后才够留白。
+       只动栏自己，栅格列宽不变 —— 右边正文不跟着动。
+       窄窗口里 .wrap 只有 28px 内边距，所以 1150–1339 这一档最多压 24px，
+       够宽时（≥1340，居中后左右各有富余）再压到 40px。 */
+    margin-left: -24px;
+  }
+  /* ui.html 会包一层 div，真正被 flex 排的是这层；不给它撑满，nav 只有内容宽 */
+  .rail > div { flex: 1 1 auto; min-width: 0; }
+  .railnav { width: 100%; }
+}
+@media (min-width: 1340px) {
+  .rail { margin-left: -40px; }
+}
+@media (max-width: 1149px) {
+  .rail { display: none; }
+}
+
+.railnav {
+  --accent-color: #E30613;
+  --text-color: #111111;
+  --marker-color: #9A9A9A;
+  --marker-length: 64px;   /* 标尺槽宽。弧高（BULGE+BUMP）加大时必须同步加大它 */
+  --marker-gap: 0px;
+  --arc-room: 46px;        /* 标尺与文字之间的呼吸位：弧高点右推的空间 */
+  --max-shift: 30px;
+  --item-gap: 60px;      /* 行距拉开：两个长刻度之间才放得下 3 根短刻度 */
+  --font-size: 1.1rem;
+  padding: 16px 0 16px calc(var(--marker-length) + var(--marker-gap));
+}
+.rail-list {
+  display: flex; flex-direction: column; gap: var(--item-gap);
+  position: relative; margin: 0; padding: 0; list-style: none;
+}
+.rail-item { position: relative; cursor: pointer; }
+
+/* 短刻度：沿一条抛物线铺满整根竖栏。
+   为什么不用渐变：弧要求每根刻度的水平起点不同，重复渐变画不出「逐行偏移」。
+   所以由 fx.js 逐个生成 —— 数量、间距、弧高都跟着实测行高算。
+   随动：鼠标扫过时由 --effect（0→1）驱动，变色 + 向右伸长；
+   伸长比例是长刻度的一半左右（TICK_GAIN=0.35 vs 长刻度 +35%），
+   这样长刻度仍然是主角，小刻度只是被"点亮"。
+   --tick-angle 是 fx.js 按弧的斜率算出的倾角：不转的话一圈横线的右端
+   会拼成锯齿台阶，看着像「一层层错开的直线」而不是弧。 */
+.rail-tick {
+  position: absolute; height: 1px; width: calc(var(--marker-length) * .4);
+  background: color-mix(in srgb, var(--accent-color) calc(var(--effect, 0) * 100%), var(--marker-color));
+  opacity: calc(.45 + .4 * var(--effect, 0));
+  transform-origin: left center;
+  transform: rotate(var(--tick-angle, 0deg)) scaleX(calc(1 + var(--effect, 0) * var(--tick-gain, .35)));
+  pointer-events: none;
+}
+
+/* 大刻度：延长出去的两边每 3 根小刻度后的那一根（钢尺上的 5mm 线）。
+   三级层次只靠长度和透明度分，线宽统一 1px —— 一加粗就破了「一把尺子」的观感：
+     小刻度 .4 × 64 = 26px ／ 大刻度 .56 × 64 = 36px ／ 菜单项 .7 × 64 = 45px（悬停 67px） */
+.rail-tick.major {
+  width: calc(var(--marker-length) * .56);
+  opacity: calc(.6 + .3 * var(--effect, 0));
+  transform: rotate(var(--tick-angle, 0deg)) scaleX(calc(1 + var(--effect, 0) * var(--tick-gain-major, .5)));
+}
+
+/* 标尺线：左端随弧偏移（--arc-x 正值 = 向右凸），倾角同 --tick-angle，
+   长度 = marker-length × (0.7 + effect×0.35)：静息 45px，悬停 67px。
+   悬停只长到 1.05 倍 —— 到 1.2 时右端会顶到编号上，这条线和数字就开始打架。 */
+.rail-item .rl-marker {
+  position: absolute; top: 50%;
+  left: calc(-1 * var(--marker-length) - var(--marker-gap) + var(--arc-x, 0px));
+  width: var(--marker-length); height: 1px;
+  transform-origin: left center;
+  transform: translateY(-50%) rotate(var(--arc-angle, 0deg)) scaleX(calc(0.7 + var(--effect, 0) * 0.35));
+  background: color-mix(in srgb, var(--accent-color) calc(var(--effect, 0) * 100%), var(--marker-color));
+}
+
+/* 原来那根 30px 的项间短刻度已由上面的尺子统一绘制，这里不再重复画 */
+
+.rail-item .rl-link {
+  display: inline-flex; align-items: baseline;
+  /* 呼吸位：弧把长刻度往右推，推到头就是文字。留出 arc-room 之后，
+     弧高才能加到 44 而刻度的右端不会插进编号里（详见 fx.js 的 BULGE）。
+     内边距挂在 link 而不是 li 上：li 是长刻度的定位基准，一动整条弧就断在项上。 */
+  padding-left: var(--arc-room, 0px);  text-decoration: none;
+  font-size: var(--font-size); line-height: 1.2;
+  transform: translateX(calc(var(--effect, 0) * var(--max-shift)));
+  color: color-mix(in srgb, var(--accent-color) calc(var(--effect, 0) * 100%), var(--text-color));
+}
+.rail-item .rl-no {
+  /* 编号与名称之间留得更开：手绘图里这两段是分离的，挤在一起就变成「01首页」一个词 */
+  margin-right: 1rem; font-family: var(--mono); font-size: .85em;
+  opacity: calc(.55 + var(--effect, 0) * .45);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail-item .rl-link, .rail-item .rl-marker { transition: none; }
+}
+
+/* Quasar 的主题色（--q-*）不在这里改 —— 这里写了也不生效：
+   Quasar 把它挂在 body.body--light 上（比 body 更具体），NiceGUI 又用行内样式
+   覆盖了一遍，所以这一块曾经白写很久（单选题一直是蓝的）。
+   现在统一在 app.py 里用 ui.colors(...)，它写 body 的 style 属性，优先级最高。 */
+html, body {
+margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+/* 把 NiceGUI 默认的容器内边距与 flex gap 清掉，版面自己管。
+ * align-items 必须显式给 stretch：它默认是 flow-start，子项按内容宽收缩，
+ * 于是顶栏只占 526px，里面的 flex row 因为每个 ui.html 包裹层都吃满行宽而竖排。 */
+.nicegui-content {
+padding: 0 !important; gap: 0 !important; align-items: stretch !important;
+padding: 0 !important; gap: 0 !important; align-items: stretch !important;
+}
+.tb-head-in > * {
+flex: 0 0 auto; width: auto;
+flex: 0 0 auto; width: auto;
+}
+.q-page {
+background: var(--bg) !important;
+background: var(--bg) !important;
+}
+.q-card {
+box-shadow: none !important; border-radius: 0 !important;
+box-shadow: none !important; border-radius: 0 !important;
+}
+/* ── 顶栏 ────────────────────────────────────────────────────── */
+.tb-head {
+width: 100%;
+/* 顶栏必须压过 GhostFibers 背景层（#gf-bg z-index 2000）：
+   不然纤维带扫过顶部时，墨点叠在字标上，整条顶栏发灰发暗。 */
+position: sticky; top: 0; z-index: 2100;
+  background: var(--bg);
+  border-bottom: 2px solid var(--ink);
+width: 100%;
+/* 顶栏必须压过 GhostFibers 背景层（#gf-bg z-index 2000）：
+   不然纤维带扫过顶部时，墨点叠在字标上，整条顶栏发灰发暗。 */
+position: sticky; top: 0; z-index: 2100;
+  background: var(--bg);
+  border-bottom: 2px solid var(--ink);
+}
+.tb-head-in {
+max-width: 1240px; margin: 0 auto; padding: 10px 28px;
+  display: flex; align-items: center; gap: 28px; flex-wrap: wrap;
+max-width: 1240px; margin: 0 auto; padding: 10px 28px;
+  display: flex; align-items: center; gap: 28px; flex-wrap: wrap;
+}
+/* 标题：THESIS 实心 + BENCH 黑边镂空，两段对比就是字标。
+   镂空用 text-stroke 描边 + 透明填充；早先逐字拆 span 的悬停特效
+   （每个字母变虚线轮廓，复刻 TechText）已经去掉，这里只剩这一件静态样式。 */
+.tt {
+display: flex; align-items: baseline; font-weight: 900; font-size: 22px; letter-spacing: -0.03em;
+display: flex; align-items: baseline; font-weight: 900; font-size: 22px; letter-spacing: -0.03em;
+}
+.tt .out {
+-webkit-text-stroke: 1.2px var(--ink); color: transparent;
+-webkit-text-stroke: 1.2px var(--ink); color: transparent;
+}
+.tt .dash {
+color: var(--ink-3); font-weight: 400; margin: 0 2px;
+color: var(--ink-3); font-weight: 400; margin: 0 2px;
+}
+/* ── 导航：复刻 LineSidebar ──────────────────────────────────────
+   Vue Bits 那个组件是竖排侧边栏：每行左边有一段水平标尺线，
+   长度随「离当前项多远」变化，悬停项右移、变红，邻居按距离衰减。
+   顶栏是横向的，所以把标尺线旋转 90°（竖向刻度），其余行为照搬：
+     · --d：0 = 鼠标正指着，1 = 最远。JS 在 pointerenter 时写进每个 item
+     · 刻度高度 = 6px + 12px × (1 − --d)，长度随距离连续变化
+     · 当前区块（滚动联动）用红线 + 加粗，和组件的 active 一致 */
+.tb-nav.lsnav {
+display: flex; align-items: center; gap: 0; margin-left: auto;
+}
+.tb-nav.lsnav a.ls-item {
+position: relative; display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border: 0; background: transparent;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .16em;
+  text-decoration: none; color: var(--ink-3);
+  transition: color .18s ease, transform .18s ease;
+}
+/* 刻度：静息 10px，鼠标所指 26px，中间按 --d 连续过渡。
+   1.5px 宽在正常视距下几乎看不见，所以给到 2px 并提高对比度。 */
+.tb-nav.lsnav a.ls-item i {
+display: block; width: 2px; flex: 0 0 2px;
+  height: calc(10px + 16px * (1 - var(--d, 1)));
+  background: var(--ink-3);
+  transition: height .22s cubic-bezier(.2,.8,.2,1), background .2s ease;
+}
+.tb-nav.lsnav a.ls-item .ls-k {
+color: inherit; opacity: .75;
+}
+.tb-nav.lsnav a.ls-item:hover, .tb-nav.lsnav a.ls-item.near {
+color: var(--ink);
+}
+.tb-nav.lsnav a.ls-item:hover {
+transform: translateY(-2px);
+}
+.tb-nav.lsnav a.ls-item:hover i {
+background: var(--ink);
+}
+.tb-nav.lsnav a.ls-item:hover .ls-k {
+color: var(--red); opacity: 1;
+}
+.tb-nav.lsnav a.ls-item.on {
+color: var(--ink); font-weight: 700;
+}
+.tb-nav.lsnav a.ls-item.on i {
+background: var(--red); height: 26px;
+}
+.tb-nav.lsnav a.ls-item.on .ls-k {
+color: var(--red); opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tb-nav.lsnav a.ls-item, .tb-nav.lsnav a.ls-item i {
+  transition: none;
+  }
+}
+
+.tb-id {
+display: flex; border: 2px solid var(--ink);
+display: flex; border: 2px solid var(--ink);
+}
+.tb-id .seg {
+font-family: var(--mono); font-size: 10px; letter-spacing: .12em;
+  padding: 5px 12px; background: transparent; color: var(--ink);
+  border: 0; cursor: pointer;
+font-family: var(--mono); font-size: 10px; letter-spacing: .12em;
+  padding: 5px 12px; background: transparent; color: var(--ink);
+  border: 0; cursor: pointer;
+}
+/* Quasar 的 q-btn 默认是主色填充胶囊，这里逐条压掉，只留下我们自己要的方角 */
+.tb-id .seg.q-btn {
+min-height: 0 !important; padding: 5px 12px !important; border-radius: 0 !important;
+  box-shadow: none !important; background: transparent !important; color: var(--ink) !important;
+  font-family: var(--mono) !important; font-size: 10px !important; letter-spacing: .12em;
+min-height: 0 !important; padding: 5px 12px !important; border-radius: 0 !important;
+  box-shadow: none !important; background: transparent !important; color: var(--ink) !important;
+  font-family: var(--mono) !important; font-size: 10px !important; letter-spacing: .12em;
+}
+.tb-id .seg .q-btn__content {
+letter-spacing: .12em;
+letter-spacing: .12em;
+}
+.tb-id .seg.q-btn.on {
+background: var(--ink) !important; color: var(--bg) !important;
+background: var(--ink) !important; color: var(--bg) !important;
+}
+.tb-id .seg.on {
+background: var(--ink); color: var(--bg);
+background: var(--ink); color: var(--bg);
+}
+/* ── 通用版面 ──────────────────────────────────────────────── */
+.wrap {
+max-width: 1240px; margin: 0 auto; padding: 20px 28px 80px;
+max-width: 1240px; margin: 0 auto; padding: 20px 28px 80px;
+}
+.eyebrow {
+font-family: var(--mono); font-size: 10px; letter-spacing: .22em;
+  color: var(--ink-3); text-transform: uppercase;
+font-family: var(--mono); font-size: 10px; letter-spacing: .22em;
+  color: var(--ink-3); text-transform: uppercase;
+}
+/* 卡片：2px 黑框 + 右上切角。切角吃版面，内部右边界退 30px */
+.card {
+background: var(--surface); border: 2px solid var(--ink);
+  clip-path: polygon(0 0, calc(100% - 24px) 0, 100% 24px, 100% 100%, 0 100%);
+  position: relative;
+background: var(--surface); border: 2px solid var(--ink);
+  clip-path: polygon(0 0, calc(100% - 24px) 0, 100% 24px, 100% 100%, 0 100%);
+  position: relative;
+}
+.card .inner {
+padding: 22px 30px 22px 22px;
+padding: 22px 30px 22px 22px;
+}
+.hero {
+display: grid; grid-template-columns: 1fr 300px; gap: 18px; margin-bottom: 18px; align-items: start;
+display: grid; grid-template-columns: 1fr 300px; gap: 18px; margin-bottom: 18px; align-items: start;
+}
+@media (max-width: 900px) {
+  .hero {
+  grid-template-columns: 1fr;
+  grid-template-columns: 1fr;
+  }
+}
+
+/* 字标 masthead：THESIS 实心 + -BENCH 描边，两行贴齐；右上角是版本元数据。
+   照 Streamlit 版首页那张大卡的抬头做（那边是 clamp(32px, 5.8vw, 84px)），
+   这张卡内宽只有 ~600px，上限收到 68px —— 再大 "THESIS" 就把右上角的 meta 顶掉了。 */
+.mast { position: relative; }
+.mast-meta {
+  position: absolute; top: 2px; right: 8px;       /* 卡角切掉 24px，这里已经退到 .inner 的 30px 内边距里 */
+  font-family: var(--mono); font-size: 8.5px; line-height: 1.85;
+  letter-spacing: .12em; color: var(--ink-3); text-align: right;
+}
+.mast-meta b { color: var(--ink); font-weight: 700; }
+/* 字标：交给 techtext.js 的 canvas 画（TechText 移植）。
+   关键一条是「命中区和绘制区分开」：
+     · .tt-line 高 0.86 字号 = 字墨那一行，两行上下相邻、绝不重叠 —— 指针事件落在这里
+     · .tt-canvas 绝对定位、高 2 字号、上下各溢出 0.57 字号 —— 只负责画
+       （溢出是给拖拽、选择框、框上方那行尺寸标签留的余量），并 pointer-events:none
+   早先 canvas 就是命中区，两行 canvas 叠了 77px：指针落在大写字母下半笔时，
+   事件被下一行那层透明 canvas 吃掉，上半笔有反应、下半笔没反应，像被遮住一样。
+   容器高按 2 倍字号给，是让组件「按 height×0.66 拟合」正好落 1，字号就等于 --tt-size。 */
+.mast-ttl {
+  --tt-size: clamp(38px, 5vw, 68px);
+  --tt-bleed: 8px;   /* canvas 左右溢出的量：给第一个字母的选择框和尺寸标签留位，JS 读同一个值 */
+  margin: calc(var(--tt-size) * 0.18) 0 calc(var(--tt-size) * -0.07);
+  display: flex; flex-direction: column;
+}
+.mast-ttl .tt-line {
+  display: block; position: relative; width: 100%;
+  height: calc(var(--tt-size) * 0.86);
+}
+.mast-ttl .tt-canvas {
+  position: absolute; top: 50%;
+  left: calc(-1 * var(--tt-bleed)); width: calc(100% + 2 * var(--tt-bleed));
+  height: calc(var(--tt-size) * 2);
+  transform: translateY(-50%);
+  display: block; pointer-events: none;
+}
+
+/* 指针压在字标上时收掉准星的四个角括号，只留那个小圆点：
+   TechText 自己会画选择框，两套框叠在一起看不清哪个是哪个。 */
+html.tt-hot #tb-cursor .c { display: none; }
+.mast-sub { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+/* 荧光笔：画一条独立的横带压在字后面，不能直接写 background ——
+   那样上下都留白，看着像个标签而不是划过的记号笔。
+   isolation 不能省：卡片是白底，z-index:-1 会跑到白底后面，整条带子看不见。 */
+.mast-sub .hl {
+  position: relative; isolation: isolate;
+  font-size: 20px; font-weight: 900; letter-spacing: .02em;
+  -webkit-text-stroke: .3px var(--ink);   /* 微软雅黑最粗只到 Bold，补一点才够参考图的粗度 */
+}
+.mast-sub .hl::before {
+  content: ""; position: absolute; z-index: -1;
+  left: -.06em; right: -.06em; bottom: .26em; height: .46em;
+  background: var(--yellow);
+}
+.mast-sub .tag {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .16em;
+  color: var(--ink-3); text-transform: uppercase;
+}
+
+/* .disp / .disp em（42px 的口号标题 + 黄块）已随字标改版下线：
+   首页抬头现在是 .mast 那一套，再没有别处用 .disp，规则一并删掉，别留死代码。 */
+.lede {
+font-size: 13.5px; line-height: 1.75; color: var(--ink-2); margin: 14px 0 0; max-width: 52em;
+font-size: 13.5px; line-height: 1.75; color: var(--ink-2); margin: 14px 0 0; max-width: 52em;
+}
+.lede b {
+font-weight: 700; color: var(--ink);
+font-weight: 700; color: var(--ink);
+}
+/* 圆环：SVG 描边，数字用等宽制表位，滚动时不抖。
+ * 类名不能叫 .ring —— Tailwind 的 ring 工具类就是一圈 box-shadow，
+ * NiceGUI 自带 Tailwind，撞名之后圆环外面会多一个 1px 方框。 */
+.ringbox {
+display: grid; place-items: center; gap: 6px;
+display: grid; place-items: center; gap: 6px;
+}
+.ringbox svg {
+display: block;
+display: block;
+}
+.ringbox .num {
+font-family: var(--mono); font-size: 26px; font-weight: 900; font-variant-numeric: tabular-nums;
+font-family: var(--mono); font-size: 26px; font-weight: 900; font-variant-numeric: tabular-nums;
+}
+.ringbox .cap {
+font-family: var(--mono); font-size: 9px; letter-spacing: .18em; color: var(--ink-3);
+font-family: var(--mono); font-size: 9px; letter-spacing: .18em; color: var(--ink-3);
+}
+/* 三段卡片 */
+.grid3 {
+display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;
+display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;
+}
+@media (max-width: 900px) {
+  .grid3 {
+  grid-template-columns: 1fr;
+  grid-template-columns: 1fr;
+  }
+}
+
+.tile {
+transition: transform .18s ease, background .18s ease;
+transition: transform .18s ease, background .18s ease;
+}
+.tile:hover {
+background: #FBFBF7;
+background: #FBFBF7;
+}
+.tile .no {
+font-family: var(--mono); font-size: 10px; color: var(--red); letter-spacing: .14em;
+font-family: var(--mono); font-size: 10px; color: var(--red); letter-spacing: .14em;
+}
+.tile h3 {
+font-size: 18px; margin: 8px 0 6px; font-weight: 800; letter-spacing: -0.01em;
+font-size: 18px; margin: 8px 0 6px; font-weight: 800; letter-spacing: -0.01em;
+}
+.tile p {
+font-size: 12.5px; line-height: 1.7; color: var(--ink-2); margin: 0;
+font-size: 12.5px; line-height: 1.7; color: var(--ink-2); margin: 0;
+}
+.tile .stat {
+font-family: var(--mono); font-size: 10px; color: var(--ink-3); margin-top: 14px; letter-spacing: .08em;
+font-family: var(--mono); font-size: 10px; color: var(--ink-3); margin-top: 14px; letter-spacing: .08em;
+}
+/* 链条 */
+.chain {
+display: flex; align-items: center; gap: 0; margin: 6px 0 0; flex-wrap: wrap;
+display: flex; align-items: center; gap: 0; margin: 6px 0 0; flex-wrap: wrap;
+}
+.cv-node {
+position: relative; display: inline-flex; align-items: center; gap: 8px;
+  text-decoration: none; color: var(--ink);
+  padding: 8px 14px; border: 1px solid var(--line);
+  background: var(--surface);
+position: relative; display: inline-flex; align-items: center; gap: 8px;
+  text-decoration: none; color: var(--ink);
+  padding: 8px 14px; border: 1px solid var(--line);
+  background: var(--surface);
+}
+.cv-node:hover {
+border-color: var(--ink);
+border-color: var(--ink);
+}
+.cv-node .n-no {
+font-family: var(--mono); font-size: 9px; color: var(--red);
+font-family: var(--mono); font-size: 9px; color: var(--red);
+}
+.cv-node .n-name {
+font-size: 13px; font-weight: 700;
+font-size: 13px; font-weight: 700;
+}
+.cv-dash {
+width: 26px; height: 1px; background: var(--line);
+width: 26px; height: 1px; background: var(--line);
+}
+/* 区块 */
+.sec {
+margin-top: 44px; scroll-margin-top: 76px;
+margin-top: 44px; scroll-margin-top: 76px;
+}
+/* 首页锚点在最上面，44px 那个「段与段之间」的间距在这里纯属浪费 ——
+   字标要贴着顶栏。锚点还得留着（导航滚动联动要找 #sec-home）。 */
+.sec-home { margin-top: 0; }
+.sec-head {
+display: flex; align-items: baseline; gap: 12px; border-bottom: 2px solid var(--ink); padding-bottom: 8px;
+display: flex; align-items: baseline; gap: 12px; border-bottom: 2px solid var(--ink); padding-bottom: 8px;
+}
+.sec-head .no {
+font-family: var(--mono); font-size: 10px; color: var(--red); letter-spacing: .14em;
+font-family: var(--mono); font-size: 10px; color: var(--red); letter-spacing: .14em;
+}
+.sec-head h2 {
+font-size: 20px; margin: 0; font-weight: 800; letter-spacing: -0.01em;
+font-size: 20px; margin: 0; font-weight: 800; letter-spacing: -0.01em;
+}
+.sec-head .meta {
+margin-left: auto; font-family: var(--mono); font-size: 9.5px; color: var(--ink-3); letter-spacing: .12em;
+margin-left: auto; font-family: var(--mono); font-size: 9.5px; color: var(--ink-3); letter-spacing: .12em;
+}
+/* 记录条 */
+.rec {
+border: 1px solid var(--line); background: var(--surface); padding: 12px 14px;
+border: 1px solid var(--line); background: var(--surface); padding: 12px 14px;
+}
+.rec + .rec {
+margin-top: 8px;
+margin-top: 8px;
+}
+.rec:hover {
+border-color: var(--ink);
+border-color: var(--ink);
+}
+.rec .q {
+font-size: 13.5px; font-weight: 600; line-height: 1.5;
+font-size: 13.5px; font-weight: 600; line-height: 1.5;
+}
+.rec .sub {
+font-family: var(--mono); font-size: 9.5px; color: var(--ink-3); letter-spacing: .1em; margin-top: 5px;
+font-family: var(--mono); font-size: 9.5px; color: var(--ink-3); letter-spacing: .1em; margin-top: 5px;
+}
+.rec .src {
+font-size: 11px; color: var(--amber); margin-top: 6px;
+font-size: 11px; color: var(--amber); margin-top: 6px;
+}
+.chip {
+display: inline-block; font-family: var(--mono); font-size: 9px; letter-spacing: .1em;
+  padding: 2px 6px; border: 1px solid var(--ink);
+display: inline-block; font-family: var(--mono); font-size: 9px; letter-spacing: .1em;
+  padding: 2px 6px; border: 1px solid var(--ink);
+}
+.chip.wait {
+border-color: var(--amber); color: var(--amber);
+border-color: var(--amber); color: var(--amber);
+}
+.chip.ok {
+border-color: var(--green); color: var(--green);
+border-color: var(--green); color: var(--green);
+}
+.chip.back {
+border-color: var(--red); color: var(--red);
+border-color: var(--red); color: var(--red);
+}
+/* KPI */
+/* 数字台账：表头 + 细线分行 + 右侧小标签，和待办队列同构（一行读一条）。
+   早先是一排四个等宽格子，数字被压成仪表盘；这一页其它地方都是"一行一件事"，
+   两种语气并排就那块最扎眼。 */
+.kpi {
+  border: 2px solid var(--ink); background: var(--surface);
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+}
+.kpi-head {
+  display: flex; gap: 7px; align-items: baseline;
+  padding: 8px 16px 8px 15px; border-bottom: 1px solid var(--ink);
+  font-family: var(--mono); font-size: 9px; letter-spacing: .18em; color: var(--ink-3);
+}
+.kpi-head .sort { margin-left: auto; }
+.kpi-row {
+  display: flex; align-items: baseline; gap: 12px;
+  padding: 7px 16px 7px 15px; border-bottom: 1px solid var(--line-soft);
+}
+.kpi-row:last-child { border-bottom: 0; }
+.kpi-row .v {
+  font-family: var(--mono); font-size: 19px; font-weight: 900; line-height: 1;
+  font-variant-numeric: tabular-nums; min-width: 2.4ch;
+}
+.kpi-row .v.red { color: var(--red); }
+.kpi-row .code {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .12em; color: var(--red);
+}
+.kpi-row .k { font-size: 12.5px; color: var(--ink); }
+.kpi-row .lead {
+  flex: 1 1 auto; min-width: 18px; height: 0; align-self: flex-end;
+  margin: 0 4px 4px; border-bottom: 1px dotted var(--line);
+}
+.kpi-row .badge {
+  margin-left: auto;
+  font-family: var(--mono); font-size: 8px; letter-spacing: .1em;
+  color: var(--ink-3); border: 1px solid var(--line); padding: 1px 6px; white-space: nowrap;
+}
+.kpi-row.hot .badge { color: var(--red); border-color: var(--red); }
+/* 三条边界 */
+.edge {
+display: flex; gap: 22px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); margin-top: 26px;
+display: flex; gap: 22px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); margin-top: 26px;
+}
+.edge b {
+color: var(--ink);
+color: var(--ink);
+}
+/* 目标光标：四角准星。原生页面，不用 iframe 越权 */
+#tb-cursor {
+position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; opacity: 0;
+position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; opacity: 0;
+}
+#tb-cursor .c {
+position: absolute; top: 0; left: 0; box-sizing: border-box;
+  border-style: solid; border-color: var(--red); transform-origin: 0 0; will-change: transform;
+position: absolute; top: 0; left: 0; box-sizing: border-box;
+  border-style: solid; border-color: var(--red); transform-origin: 0 0; will-change: transform;
+}
+#tb-cursor .dot {
+position: absolute; top: 0; left: 0; border-radius: 50%; background: var(--red); will-change: transform;
+position: absolute; top: 0; left: 0; border-radius: 50%; background: var(--red); will-change: transform;
+}
+#tb-cursor .lbl {
+position: absolute; top: 0; left: 0; font-family: var(--mono); font-size: 10px;
+  letter-spacing: .12em; color: var(--red); white-space: nowrap; opacity: 0; will-change: transform, opacity;
+position: absolute; top: 0; left: 0; font-family: var(--mono); font-size: 10px;
+  letter-spacing: .12em; color: var(--red); white-space: nowrap; opacity: 0; will-change: transform, opacity;
+}
+/* 滚动入场：NiceGUI 版用 IntersectionObserver，能真正 once */
+.rise {
+opacity: 0; transform: translateY(24px); transition: opacity .55s cubic-bezier(.2,.7,.2,1), transform .55s cubic-bezier(.2,.7,.2,1);
+opacity: 0; transform: translateY(24px); transition: opacity .55s cubic-bezier(.2,.7,.2,1), transform .55s cubic-bezier(.2,.7,.2,1);
+}
+.rise.in {
+opacity: 1; transform: none;
+opacity: 1; transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+  opacity: 1 !important; transform: none !important; transition: none !important;
+  opacity: 1 !important; transform: none !important; transition: none !important;
+  }
+  #tb-cursor {
+  display: none;
+  display: none;
+  }
+}
+
+/* 右栏小笔记 */
+.note {
+font-size: 11.5px; line-height: 1.7; color: var(--ink-3);
+font-size: 11.5px; line-height: 1.7; color: var(--ink-3);
+}
+.note b {
+color: var(--ink);
+color: var(--ink);
+}
+.mono {
+font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+}
+/* ── 组件层：把 Quasar 的外观压到纸上 ─────────────────────── */
+/* 上传框默认是一整块主色（现在的黑），我们要它像一张表单 */
+.q-uploader {
+width: 260px; border-radius: 0 !important; box-shadow: none !important;
+  border: 1px solid var(--ink) !important; background: var(--surface) !important;
+width: 260px; border-radius: 0 !important; box-shadow: none !important;
+  border: 1px solid var(--ink) !important; background: var(--surface) !important;
+}
+/* Quasar 给头部挂了 .bg-primary，同权重且它后加载，所以这里必须把选择器写长 */
+body .q-uploader .q-uploader__header {
+background: var(--bg) !important; color: var(--ink) !important;
+  border-bottom: 1px solid var(--ink); min-height: 34px !important; padding: 6px 10px !important;
+background: var(--bg) !important; color: var(--ink) !important;
+  border-bottom: 1px solid var(--ink); min-height: 34px !important; padding: 6px 10px !important;
+}
+body .q-uploader .q-uploader__header .q-btn {
+color: var(--ink) !important;
+color: var(--ink) !important;
+}
+.q-uploader__title {
+font-size: 12px !important; font-weight: 700;
+font-size: 12px !important; font-weight: 700;
+}
+.q-uploader__subtitle {
+font-family: var(--mono); font-size: 9px !important; color: var(--ink-3) !important;
+font-family: var(--mono); font-size: 9px !important; color: var(--ink-3) !important;
+}
+.q-uploader__list {
+display: none !important;
+display: none !important;
+}
+/* 上传完不需要占位列表，结果区自己会说 */
+/* 展开项：默认 64px 高、字很大，压成一条细线 */
+.q-expansion-item__container {
+border-radius: 0 !important;
+border-radius: 0 !important;
+}
+.q-expansion-item .q-item {
+min-height: 0 !important; padding: 7px 0 !important;
+min-height: 0 !important; padding: 7px 0 !important;
+}
+.q-expansion-item .q-item__label {
+font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--ink-3);
+font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--ink-3);
+}
+.q-expansion-item .q-item__section--side {
+padding-right: 0 !important;
+padding-right: 0 !important;
+}
+/* 表格：细线、方角、等宽表头 */
+.q-table__container {
+border-radius: 0 !important; box-shadow: none !important;
+border-radius: 0 !important; box-shadow: none !important;
+}
+.q-table thead tr {
+background: var(--bg) !important;
+background: var(--bg) !important;
+}
+.q-table thead th {
+font-family: var(--mono) !important; font-size: 9.5px !important;
+  letter-spacing: .12em; color: var(--ink-3) !important; font-weight: 500 !important;
+font-family: var(--mono) !important; font-size: 9.5px !important;
+  letter-spacing: .12em; color: var(--ink-3) !important; font-weight: 500 !important;
+}
+.q-table tbody td {
+font-size: 12.5px !important; color: var(--ink-2) !important;
+font-size: 12.5px !important; color: var(--ink-2) !important;
+}
+/* 输入框：方角、无阴影 */
+.q-field--outlined .q-field__control:before, .q-field--outlined .q-field__control:after {
+border-radius: 0 !important;
+border-radius: 0 !important;
+}
+/* 输入类控件默认是圆角胶囊，这里改成方角细框，跟纸感一致 */
+.q-field--outlined .q-field__control {
+border-radius: 0 !important;
+background: var(--surface);
+border-radius: 0 !important;
+background: var(--surface);
+}
+body .q-btn.line:hover {
+background: var(--ink) !important; color: var(--bg) !important;
+background: var(--ink) !important; color: var(--bg) !important;
+}
+/* ── 转正版新增：交互组件（tab / 折叠 / 表单 / 队列 / 尾巴）────── */
+/* 标签页：Quasar 默认是粗体大写蓝，这里压成等宽小字 + 2px 黑下划线 */
+.tabs {
+border-bottom: 1px solid var(--line); margin-top: 16px;
+border-bottom: 1px solid var(--line); margin-top: 16px;
+}
+.tabs .q-tab {
+min-height: 0 !important; padding: 8px 16px 8px 0 !important;
+min-height: 0 !important; padding: 8px 16px 8px 0 !important;
+}
+.tabs .q-tab__content {
+padding: 0 !important;
+padding: 0 !important;
+}
+.tabs .q-tab__label {
+font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--ink-3);
+font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--ink-3);
+}
+.tabs .q-tab--active .q-tab__label {
+color: var(--ink);
+color: var(--ink);
+}
+.tabs .q-tab__indicator {
+background: var(--ink) !important; height: 2px !important;
+background: var(--ink) !important; height: 2px !important;
+}
+.tabs .q-tabs__content {
+overflow: visible;
+overflow: visible;
+}
+.q-tab-panels {
+background: transparent !important;
+background: transparent !important;
+}
+.q-tab-panel {
+padding: 12px 0 0 !important;
+padding: 12px 0 0 !important;
+}
+/* 折叠项：默认 64px 高、字号大，压成纸上的细条；左边色条用来一眼分辨状态 */
+.rec-x {
+border: 1px solid var(--line); background: var(--surface); margin-top: 8px;
+border: 1px solid var(--line); background: var(--surface); margin-top: 8px;
+}
+.rec-x .q-item {
+min-height: 0 !important; padding: 9px 12px !important;
+min-height: 0 !important; padding: 9px 12px !important;
+}
+.rec-x .q-item__label {
+font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--ink);
+font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--ink);
+}
+.rec-x .q-item__section--side {
+padding-right: 0 !important;
+padding-right: 0 !important;
+}
+.rec-x .q-expansion-item__content {
+padding: 0 12px 12px !important;
+padding: 0 12px 12px !important;
+}
+.rec-x .q-card {
+box-shadow: none !important;
+box-shadow: none !important;
+}
+.rec-x.priv, .rec-x.todo {
+border-left: 3px solid var(--red);
+border-left: 3px solid var(--red);
+}
+.rec-x.wait {
+border-left: 3px solid var(--amber);
+border-left: 3px solid var(--amber);
+}
+.rec-x.ok, .rec-x.done {
+border-left: 3px solid var(--green);
+border-left: 3px solid var(--green);
+}
+.rec-x.pub {
+border-left: 3px solid var(--line);
+border-left: 3px solid var(--line);
+}
+.rec-x:hover {
+border-color: var(--ink);
+border-color: var(--ink);
+}
+/* 表单排布 */
+.field-row {
+display: flex; gap: 18px; margin-top: 10px; flex-wrap: wrap;
+display: flex; gap: 18px; margin-top: 10px; flex-wrap: wrap;
+}
+.row2 {
+display: grid; grid-template-columns: 2fr 1fr; gap: 18px;
+display: grid; grid-template-columns: 2fr 1fr; gap: 18px;
+}
+/* 档案卡：抬头一行 + 两条事实（mono 小标签 + 值），右上角「修改」，展开是内联表单。
+   之前是灰色展开条 + 两个带浮动标签的输入框，同一个「论文题目」在一屏里出现三次。 */
+.prof-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.prof-head .eyebrow { margin: 0; }
+.prof-facts { display: flex; flex-wrap: wrap; gap: 12px 46px; margin-top: 12px; }
+.prof-facts .fact { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.prof-facts .k {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .18em;
+  color: var(--ink-3); text-transform: uppercase;
+}
+.prof-facts .v { font-size: 13.5px; font-weight: 600; line-height: 1.5; }
+.prof-facts .v.empty { font-weight: 400; color: var(--ink-3); }
+.prof-rule { height: 1px; background: var(--line); margin: 14px 0 12px; }
+/* 字段名放在输入框外面：Quasar 的浮动标签在纸感里像"框里多了一行字" */
+.flabel {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .18em;
+  color: var(--ink-3); margin: 0 0 5px;
+}
+.strong {
+font-size: 13.5px; font-weight: 600; margin-top: 4px;
+font-size: 13.5px; font-weight: 600; margin-top: 4px;
+}
+.grid4 {
+display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+}
+.mono-chk .q-checkbox__label {
+font-family: var(--mono); font-size: 10px !important; letter-spacing: .06em;
+font-family: var(--mono); font-size: 10px !important; letter-spacing: .06em;
+}
+.route .q-radio__label {
+font-size: 12px !important;
+font-size: 12px !important;
+}
+.ta textarea {
+height: var(--ta-h, 100px) !important; font-size: 12.5px !important; line-height: 1.7 !important;
+height: var(--ta-h, 100px) !important; font-size: 12.5px !important; line-height: 1.7 !important;
+}
+.q-field__native, .q-field__input {
+font-size: 12.5px !important;
+font-size: 12.5px !important;
+}
+/* 首页右栏队列 */
+.queue-head {
+font-family: var(--mono); font-size: 9px; letter-spacing: .18em; color: var(--ink-3);
+  margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px;
+font-family: var(--mono); font-size: 9px; letter-spacing: .18em; color: var(--ink-3);
+  margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px;
+}
+.q-row {
+display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px dotted var(--line-soft);
+display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px dotted var(--line-soft);
+}
+.q-wait {
+font-family: var(--mono); font-size: 9px; color: var(--red); width: 34px; padding-top: 2px;
+font-family: var(--mono); font-size: 9px; color: var(--red); width: 34px; padding-top: 2px;
+}
+.q-body {
+flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+.q-who {
+font-family: var(--mono); font-size: 9px; color: var(--ink-3); letter-spacing: .08em;
+font-family: var(--mono); font-size: 9px; color: var(--ink-3); letter-spacing: .08em;
+}
+.q-text {
+font-size: 11.5px; line-height: 1.5;
+font-size: 11.5px; line-height: 1.5;
+}
+.q-tag {
+font-family: var(--mono); font-size: 8px; border: 1px solid; padding: 1px 4px; white-space: nowrap;
+font-family: var(--mono); font-size: 8px; border: 1px solid; padding: 1px 4px; white-space: nowrap;
+}
+.q-tag.priv {
+color: var(--red); border-color: var(--red);
+color: var(--red); border-color: var(--red);
+}
+.q-tag.pool {
+color: var(--ink-3); border-color: var(--line);
+color: var(--ink-3); border-color: var(--line);
+}
+/* 横条图 */
+.bars {
+max-width: 760px; margin-top: 4px;
+max-width: 760px; margin-top: 4px;
+}
+.bar-row {
+display: grid; grid-template-columns: 180px 1fr 76px; gap: 10px; align-items: center;
+  padding: 7px 0; border-bottom: 1px solid var(--line-soft);
+display: grid; grid-template-columns: 180px 1fr 76px; gap: 10px; align-items: center;
+  padding: 7px 0; border-bottom: 1px solid var(--line-soft);
+}
+.bar-label {
+font-size: 12.5px; font-weight: 600;
+font-size: 12.5px; font-weight: 600;
+}
+.bar-track {
+height: 6px; background: var(--line-soft); position: relative; display: block;
+height: 6px; background: var(--line-soft); position: relative; display: block;
+}
+.bar-fill {
+position: absolute; inset: 0 auto 0 0; background: var(--ink);
+position: absolute; inset: 0 auto 0 0; background: var(--ink);
+}
+.bar-num {
+font-family: var(--mono); font-size: 10px; text-align: right; color: var(--ink-3);
+font-family: var(--mono); font-size: 10px; text-align: right; color: var(--ink-3);
+}
+/* 章节明细表里「字数」那一格：一条细横条 + 数字。
+   原先横条单独占一个「章节字数分布」面板，和这张表是同一份数据，现在并进来。
+   横条吃掉整格剩下的宽度，数字贴右 —— 一列看下来就是分布本身。 */
+.wcell { display: flex; align-items: center; gap: 9px; width: 100%; }
+.wcell .bar-track { flex: 1 1 auto; }
+.wcell .wnum {
+  font-family: var(--mono); font-size: 10.5px; color: var(--ink);
+  font-variant-numeric: tabular-nums; flex: 0 0 auto; min-width: 4ch; text-align: right;
+}
+/* 数据来源横幅 */
+.banner {
+border: 2px solid var(--ink); border-left-width: 7px; background: var(--surface);
+  padding: 10px 14px; font-size: 12px; line-height: 1.7; color: var(--ink-2); margin-bottom: 16px;
+border: 2px solid var(--ink); border-left-width: 7px; background: var(--surface);
+  padding: 10px 14px; font-size: 12px; line-height: 1.7; color: var(--ink-2); margin-bottom: 16px;
+}
+.banner b {
+color: var(--ink);
+color: var(--ink);
+}
+/* 尾巴：数据与环境 */
+.tail-rule {
+border-top: 2px solid var(--ink); margin-top: 44px;
+border-top: 2px solid var(--ink); margin-top: 44px;
+}
+.tail-grid {
+display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px;
+display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px;
+}
+@media (max-width: 900px) {
+  .tail-grid {
+  grid-template-columns: 1fr;
+  grid-template-columns: 1fr;
+  }
+}
+
+.tail-box {
+border: 1px solid var(--line); background: var(--surface);
+border: 1px solid var(--line); background: var(--surface);
+}
+.env-line {
+font-size: 12.5px; padding: 3px 0;
+font-size: 12.5px; padding: 3px 0;
+}
+.env-line.ok {
+color: var(--green);
+color: var(--green);
+}
+.env-line.warn {
+color: var(--amber);
+color: var(--amber);
+}
+.env-line.bad {
+color: var(--red);
+color: var(--red);
+}
+.foot-line {
+font-family: var(--mono); font-size: 9px; letter-spacing: .1em; color: var(--ink-3); margin-top: 18px;
+font-family: var(--mono); font-size: 9px; letter-spacing: .1em; color: var(--ink-3); margin-top: 18px;
+}
+/* 身份 chip：vue-bits 的 GlideSelect（原生移植，见 glideselect.js）。
+   几何全由 JS 写进 --gs-*（chip 高 / 行高 / 字号 / 面板宽 / 时长），
+   这里只接颜色 —— 组件默认是深色面板，这套界面是纸与墨，所以：
+     surface = 白纸，text = 墨，highlight = 浅灰（悬停药丸 + 选中行 + chip 悬停）
+     accent  = 红（选中行右边那个勾）
+   边框用 2px 墨色，和旁边的示例数据 chip 同一套「纸片」语气。 */
+.idchip-wrap {
+  display: inline-flex; flex: 0 0 auto;
+}
+.idchip-slot {
+  --gs-surface: var(--surface);
+  --gs-text: var(--ink);
+  --gs-highlight: #D9D7D0;
+  --gs-accent: var(--red);
+  display: inline-block; position: relative;
+}
+.gs-root { position: relative; display: inline-block; }
+.gs-root[data-disabled] { opacity: .5; }
+.gs-trigger {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: 0; padding: 0 8px 0 10px;
+  height: var(--gs-chip); border: 2px solid var(--ink); border-radius: 0;
+  background: var(--gs-surface); color: var(--gs-text);
+  font-family: var(--mono); font-size: 10px; letter-spacing: .12em; line-height: 1;
+  font-weight: 500; cursor: pointer; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms linear, color 120ms linear;
+}
+/* 悬停 / 展开：底色翻成墨、字翻成纸色 —— 沿用原来那个 chip 的手感，
+   比组件默认的「浅灰底」更贴合这套界面（浅灰在纸底上几乎看不出反应）。 */
+.gs-trigger:hover,
+.gs-trigger[aria-expanded="true"] {
+  background: var(--ink); color: var(--bg);
+}
+.gs-trigger:active { transform: scale(.98); }
+/* 键盘聚焦才画红框；展开中不画 —— 那时 chip 已经翻成墨底，
+   再套一层红框像"被选中"，而展开本身已经是足够的反馈。 */
+.gs-trigger:focus-visible:not([aria-expanded="true"]) {
+  outline: 2px solid var(--red); outline-offset: 2px;
+}
+.gs-val { white-space: nowrap; }
+.gs-val.is-empty { opacity: .6; }
+.gs-chev {
+  display: inline-flex; color: currentColor; opacity: .55;
+  transition: transform 200ms cubic-bezier(.23, 1, .32, 1);
+}
+.gs-trigger[aria-expanded="true"] .gs-chev { transform: rotate(180deg); opacity: .9; }
+@keyframes gs-swap {
+  from { opacity: .6; filter: blur(2px); }
+}
+.gs-val.swapping { animation: gs-swap 160ms ease; }
+
+/* 面板：从 chip 的某个角长出来（--gs-origin 由 JS 按 side+align 写）。 */
+.gs-menu {
+  position: absolute; z-index: 60;
+  width: var(--gs-menu-w); min-width: 100%;
+  padding: 4px; border: 2px solid var(--ink); border-radius: 0;
+  background: var(--surface); color: var(--ink);
+  box-shadow: 4px 4px 0 rgba(17, 17, 17, .16);
+  opacity: 0; transform: scale(.95);
+  transform-origin: var(--gs-origin, top right);
+  transition: opacity var(--gs-pop) cubic-bezier(.23, 1, .32, 1),
+              transform var(--gs-pop) cubic-bezier(.23, 1, .32, 1);
+}
+.gs-menu[data-side="bottom"] { top: calc(100% + 6px); }
+.gs-menu[data-side="top"] { bottom: calc(100% + 6px); }
+.gs-menu[data-align="left"] { left: 0; }
+.gs-menu[data-align="right"] { right: 0; }
+.gs-menu[data-state="open"] { opacity: 1; transform: scale(1); }
+.gs-menu[data-state="closed"] {
+  pointer-events: none;
+  transition-duration: var(--gs-pop-out);
+}
+.gs-list { position: relative; display: grid; gap: 1px; touch-action: none; }
+
+/* 药丸：跟随指针滑过去的那条浅灰底。它就是「glide」的全部。 */
+.gs-pill {
+  position: absolute; top: 0; left: 0; right: 0;
+  height: var(--gs-row); border-radius: 0;
+  background: var(--gs-highlight); opacity: 0; pointer-events: none;
+  transition: transform var(--gs-glide) cubic-bezier(.23, 1, .32, 1),
+              opacity 150ms ease;
+}
+.gs-row {
+  position: relative; z-index: 1;
+  display: flex; align-items: center; gap: 8px;
+  height: var(--gs-row); padding: 0 8px 0 10px;
+  border-radius: 0; color: var(--gs-text); font-size: var(--gs-font);
+  cursor: pointer; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 150ms ease;
+}
+.gs-row[aria-selected="true"] { background: color-mix(in srgb, var(--gs-highlight) 60%, transparent); }
+/* 指针在面板里时，选中行让位给药丸（组件同一条规则） */
+.gs-list[data-live] .gs-row[aria-selected="true"] { background: transparent; }
+.gs-lab {
+  flex: 1; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.gs-tag {
+  flex: 0 0 auto; font-family: var(--mono); font-size: 9px; letter-spacing: .1em;
+  color: color-mix(in srgb, var(--gs-text) 50%, transparent);
+}
+.gs-tick {
+  flex: 0 0 auto; display: inline-flex;
+  color: var(--gs-accent); visibility: hidden;
+}
+.gs-row[aria-selected="true"] .gs-tick { visibility: visible; }
+
+/* 通用弹层卡（清空示例数据那个二次确认）。
+   身份切换改成 GlideSelect 之后，这张卡只剩它一个用；样式照旧：纸底、2px 墨框、无阴影。 */
+.idcard {
+  border: 2px solid var(--ink) !important; border-radius: 0 !important; box-shadow: none !important;
+  background: var(--surface) !important; min-width: 400px; padding: 16px 18px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gs-menu, .gs-pill, .gs-chev, .gs-trigger { transition: none; }
+  .gs-menu { transform: none; }
+  .gs-val.swapping { animation: none; }
+}
+/* 身份面板展开时，站内准星只留那个圆点：四个角括号跟着药丸跑，
+   看起来像第二个选择框，和组件自己的高亮打架。 */
+html.gs-open #tb-cursor .c { display: none; }
+/* 正文里的碎片 */
+.draft {
+background: #FBFBF7; border-left: 3px solid var(--ink); padding: 8px 12px;
+  margin-top: 8px; font-size: 12px; line-height: 1.75;
+background: #FBFBF7; border-left: 3px solid var(--ink); padding: 8px 12px;
+  margin-top: 8px; font-size: 12px; line-height: 1.75;
+}
+.draft-live {
+font-size: 12px; line-height: 1.75; white-space: pre-wrap; background: #FBFBF7;
+  padding: 8px 10px; border-left: 3px solid var(--red); margin-top: 6px;
+font-size: 12px; line-height: 1.75; white-space: pre-wrap; background: #FBFBF7;
+  padding: 8px 10px; border-left: 3px solid var(--red); margin-top: 6px;
+}
+.answer {
+border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px;
+  font-size: 12.5px; line-height: 1.75;
+border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px;
+  font-size: 12.5px; line-height: 1.75;
+}
+.last {
+font-size: 11.5px; color: var(--ink-2); margin-top: 6px;
+font-size: 11.5px; color: var(--ink-2); margin-top: 6px;
+}
+.grade {
+font-size: 13px; margin-top: 8px;
+font-size: 13px; margin-top: 8px;
+}
+.trail {
+font-size: 12px; padding: 4px 0; border-bottom: 1px dotted var(--line-soft);
+font-size: 12px; padding: 4px 0; border-bottom: 1px dotted var(--line-soft);
+}
+.point {
+font-size: 12px; padding: 2px 0;
+font-size: 12px; padding: 2px 0;
+}
+.warn-line {
+color: var(--amber); font-size: 12px; margin-top: 6px; line-height: 1.7;
+color: var(--amber); font-size: 12px; margin-top: 6px; line-height: 1.7;
+}
+.ok-line {
+color: var(--green); font-size: 12.5px; padding: 10px 0;
+color: var(--green); font-size: 12.5px; padding: 10px 0;
+}
+.status-run {
+border: 1px solid var(--line); padding: 8px 10px; margin-top: 10px;
+border: 1px solid var(--line); padding: 8px 10px; margin-top: 10px;
+}
+.status-ok {
+color: var(--green); font-size: 12px; margin-top: 8px;
+color: var(--green); font-size: 12px; margin-top: 8px;
+}
+.grid-tbl {
+max-height: 420px; overflow: auto;
+max-height: 420px; overflow: auto;
+}
+/* 标签面板默认 align-items: flow-start，子元素按内容宽收缩 ——
+ * 表单里的两列网格会被压成 223px，两个下拉只剩 104px。
+ * 这和最外层 .nicegui-content 是同一个毛病，凡是容器层都要补 stretch。 */
+.q-tab-panel, .q-tab-panel.nicegui-tab-panel, .nicegui-tab-panel {
+align-items: stretch !important;
+align-items: stretch !important;
+}
+/* 主按钮：黑底 + 纸色字，和"这是一个动作"的分量匹配 */
+body .q-btn.line.primary {
+background: var(--ink) !important; color: var(--bg) !important;
+  padding: 6px 16px !important; font-size: 10.5px !important; letter-spacing: .14em;
+background: var(--ink) !important; color: var(--bg) !important;
+  padding: 6px 16px !important; font-size: 10.5px !important; letter-spacing: .14em;
+}
+body .q-btn.line.primary:hover {
+background: var(--red) !important; color: #fff !important;
+background: var(--red) !important; color: #fff !important;
+}
+body .q-btn.line[disabled] {
+opacity: .38;
+opacity: .38;
+}
+/* 表单动作行：按钮和说明并排，别让按钮孤零零落在左下角 */
+.form-actions {
+display: flex; gap: 14px; align-items: center; margin-top: 14px; flex-wrap: wrap;
+display: flex; gap: 14px; align-items: center; margin-top: 14px; flex-wrap: wrap;
+}
+body .q-btn.line.gate-on {
+background: var(--ink) !important; color: var(--bg) !important;
+background: var(--ink) !important; color: var(--bg) !important;
+}
+/* 按钮在 flex 列里会被 align-items:stretch 拉成整行黑条 —— 单独把它对齐到左侧 */
+body .q-btn.line {
+min-height: 0 !important; padding: 4px 10px !important; border-radius: 0 !important;
+  border: 1px solid var(--ink) !important; box-shadow: none !important;
+  font-family: var(--mono) !important; font-size: 10px !important;
+  letter-spacing: .12em; color: var(--ink) !important; background: var(--surface) !important;
+align-self: flex-start;
+min-height: 0 !important; padding: 4px 10px !important; border-radius: 0 !important;
+  border: 1px solid var(--ink) !important; box-shadow: none !important;
+  font-family: var(--mono) !important; font-size: 10px !important;
+  letter-spacing: .12em; color: var(--ink) !important; background: var(--surface) !important;
+align-self: flex-start;
+}
+
+/* ── 按钮的鼠标反馈：抬起来 / 压进纸里 ──────────────────────────────
+   这套界面是「纸 + 活字」：hover 时整块往上抬 1px，右下方露一条**硬**投影
+   （不是模糊阴影，是 0 模糊的色块）；按下去再往右下 2px、投影收掉，像压进纸里。
+   投影颜色跟底色对调 —— 线框按钮 hover 变黑底，投影用红；主按钮 hover 变红底，
+   投影用墨。只动 transform / box-shadow / 背景 / 颜色，不碰布局，相邻按钮不会跳。
+   按下时还能看到 fx.js 的 spark（红线头）炸一下。 */
+body .q-btn.line,
+body .q-btn.line.primary {
+  transition: transform .12s cubic-bezier(.2, .7, .2, 1),
+              box-shadow .12s cubic-bezier(.2, .7, .2, 1),
+              background-color .12s linear, color .12s linear;
+}
+body .q-btn.line:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--red) !important;
+}
+body .q-btn.line.primary:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink) !important;
+}
+body .q-btn.line:active,
+body .q-btn.line.primary:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--ink) !important;
+  transition-duration: .04s;
+}
+body .q-btn.line:focus-visible,
+body .q-btn.line.primary:focus-visible {
+  outline: 2px solid var(--red); outline-offset: 2px;
+}
+
+/* 上传框右上那个 add_box：图标字形本身就是「黑底白加号」，所以不加底板，
+   hover 只换个颜色再抬 1px —— 和别的按钮同一套手感 */
+body .q-uploader .q-uploader__header .q-btn {
+  transition: transform .12s cubic-bezier(.2, .7, .2, 1), color .12s linear;
+}
+body .q-uploader .q-uploader__header .q-btn:hover { transform: translate(-1px, -1px); }
+body .q-uploader .q-uploader__header .q-btn:hover .q-icon { color: var(--red) !important; }
+body .q-uploader .q-uploader__header .q-btn:active { transform: translate(1px, 1px); }
+/* Quasar 的 focus-helper 是给胶囊按钮晕一层圆角灰底，落在纸感上是脏的；
+   这里已经有"变红 + 抬 1px"的反馈，去掉它 */
+body .q-uploader .q-uploader__header .q-btn .q-focus-helper { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  body .q-btn.line, body .q-btn.line.primary,
+  body .q-uploader .q-uploader__header .q-btn { transition: none; }
+  body .q-btn.line:hover, body .q-btn.line.primary:hover,
+  body .q-btn.line:active, body .q-btn.line.primary:active,
+  body .q-uploader .q-uploader__header .q-btn:hover,
+  body .q-uploader .q-uploader__header .q-btn:active { transform: none; }
+}
+.demo-strip {
+display: flex; align-items: center; gap: 7px;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .06em;
+  color: var(--ink-3); padding: 0 0 12px;
+display: flex; align-items: center; gap: 7px;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .06em;
+  color: var(--ink-3); padding: 0 0 12px;
+}
+.demo-strip b {
+color: var(--ink-2); font-weight: 600;
+color: var(--ink-2); font-weight: 600;
+}
+.demo-strip .dot {
+width: 5px; height: 5px; background: var(--red); flex: 0 0 auto;
+width: 5px; height: 5px; background: var(--red); flex: 0 0 auto;
+}
+/* 页底版本：加一条上边线，读作脚注 */
+.demo-strip.foot {
+border-top: 1px solid var(--line); margin-top: 20px; padding: 12px 0 4px;
+border-top: 1px solid var(--line); margin-top: 20px; padding: 12px 0 4px;
+}
+/* 顶栏的示例数据标记：chip 形态，一句话 + 悬停看详情。
+ * 它必须在**顶部**（材料里承诺过），但只占一个 chip 的位置。 */
+.demo-chip {
+display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .08em;
+  color: var(--ink-2); border: 1px solid var(--line); background: var(--surface);
+  padding: 3px 8px; white-space: nowrap; cursor: help;
+display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .08em;
+  color: var(--ink-2); border: 1px solid var(--line); background: var(--surface);
+  padding: 3px 8px; white-space: nowrap; cursor: help;
+}
+.demo-chip:hover {
+border-color: var(--ink);
+border-color: var(--ink);
+}
+.demo-chip .d {
+width: 5px; height: 5px; background: var(--red); flex: 0 0 auto;
+width: 5px; height: 5px; background: var(--red); flex: 0 0 auto;
+}
+@media (min-width: 1150px) {
+  /* 宽屏隐藏顶栏导航。这条必须放在文件末尾：基础样式 .tb-nav.lsnav{display:flex}
+   * 在文件后段，同权重下先出现的那条会被它盖掉（踩过两次）。 */
+  .tb-nav.lsnav {
+  display: none;
+  }
+}
+
+/* ── 窄屏顶栏：5 项要挤进一行 ─────────────────────────────────────
+   宽屏的竖栏是主入口，顶栏这份是 <1150px 的退路。多加「05 设置」后
+   原尺寸在 1000px 会换行（顶栏从 55px 变 112px），所以这里做三件事：
+   去掉竖排刻度（那是竖栏的活）、收紧内边距、头部间距从 28 降到 16。
+   实测 1000px 下 447px → 约 320px，整行放得下。 */
+@media (max-width: 1149px) {
+  .tb-head-in { gap: 16px; }
+  .tb-nav.lsnav a.ls-item { padding: 6px 8px; gap: 0; letter-spacing: .1em; }
+  .tb-nav.lsnav a.ls-item i { display: none; }
+  /* 刻度去掉后编号会贴着名称（01首页），补一点呼吸 */
+  .tb-nav.lsnav a.ls-item .ls-k { margin-right: 5px; }
+}
+
+/* ── 提示条（toast）：右上角，并且让开顶栏 ──────────────────────────
+   位置由 kit.notify 统一指定 top-right  —— NiceGUI 默认是 bottom，
+   而页面底部正是提问框和「提交问题」，提示会压住用户下一步要按的东西。
+   但 Quasar 的提示容器是 fixed 在 top:0，顶栏又 sticky 高 55px，
+   不往下挪的话提示会盖住右上角的身份 chip。所以在这里整体下移一档。
+   多个提示在同一个 list 里纵向堆叠，间距由 Quasar 自己管。 */
+body .q-notifications__list--top { top: 66px !important; }
+
+/* ── GhostFibers 全页背景：浅色墨纤，垫在纸底上、内容下 ─────────────
+   canvas 由 ghostfibers.js 自建挂载（lightMode=true，输出透明墨点）。
+   z-index 必须是 -1：-1 的 fixed 元素画在 body 背景之上、普通内容之下，
+   卡片留白处纤维才透得出来；内容侧一行不用改。指针事件全部放行
+   （组件自己在 window 上听 pointermove/pointerdown，canvas 本身不接事件）。 */
+#gf-bg {
+  position: fixed; inset: 0;
+  /* 首版放 z-index:-1（垫在内容下），结果纤维全被白卡片挡住，肉眼看不到。
+     改成叠在内容**上面**：透明度压到 .5，像一层活动的纸纹水印；
+     pointer-events:none 保证不挡点击，悬停/点击交互走 window 监听不受影响。
+     想改回"只透缝隙"：z-index 改回 -1，并把 body 的透明底撤掉。 */
+  z-index: 2000;
+  opacity: .5;
+  pointer-events: none;
+}
+#gf-bg canvas {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  display: block;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 组件内部对 reduce 已是静帧，这里只兜底把透明度再压一档 */
+  #gf-bg { opacity: .6; }
+}
+
+/* GhostFibers 的垫层顺序（踩坑记录）：html 自带同色纸底（实测 rgb(242,241,236)），
+   而 body 自己的不透明底会把 z-index:-1 的背景 canvas 整个盖住 ——
+   负 z-index 的元素画在「html 背景之上、body 盒子背景之下」。
+   所以 body 退成透明：纸色由 html 提供，纤维画在纸色之上、卡片之下。 */
+body { background: transparent !important; }
+
+/* ── 顶栏深灰版（用户指定）：#3D3D3D 底，字标翻纸白 ─────────────────
+   只翻顶栏内自己的元素；身份 chip 保持白底黑字（GlideSelect 原样，
+   白 chip 在深灰条上是最好的对比）。窄屏顶栏导航同翻浅色。
+   覆盖放文件末尾：前面 .tb-head 写了两遍，同权重靠后者胜。 */
+.tb-head {
+  background: #3D3D3D;
+  border-bottom-color: #3D3D3D;
+}
+.tb-head .tt { color: var(--bg); }
+.tb-head .tt .out { -webkit-text-stroke-color: var(--bg); }
+.tb-head .tt .dash { color: #9A9A9A; }
+.tb-head .demo-chip { color: #B5B5B5; }
+.tb-head .tb-nav.lsnav a.ls-item { color: #B5B5B5; }
+.tb-head .tb-nav.lsnav a.ls-item i { background: #B5B5B5; }
+.tb-head .tb-nav.lsnav a.ls-item:hover,
+.tb-head .tb-nav.lsnav a.ls-item.near,
+.tb-head .tb-nav.lsnav a.ls-item.on { color: var(--bg); }
+
+/* ── 消息铃铛 + 通知面板（顶栏深灰版配套）─────────────────────────
+   收起：一枚 mono 风格的铃铛 chip，未读时右上角红色圆点计数。
+   展开：absolute 浮层，挂在顶栏（z 2100）的层叠上下文里，
+   不会被 GhostFibers（z 2000）盖住。纸底白卡 + 切角，和全站卡片同款。 */
+.bell-wrap { position: relative; }
+.bell-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 27px; padding: 0 10px; cursor: pointer;
+  border: 2px solid var(--bg); border-radius: 0;
+  background: transparent; color: var(--bg);
+  font-family: var(--mono); font-size: 10px; letter-spacing: .12em;
+  position: relative;
+  transition: background-color .12s linear, color .12s linear;
+}
+.bell-btn:hover { background: rgba(242,241,236,.14); }
+.bell-badge {
+  position: absolute; top: -8px; right: -9px;
+  min-width: 16px; height: 16px; padding: 0 4px;
+  background: var(--red); color: #fff;
+  font-size: 9px; font-weight: 700; line-height: 16px; text-align: center;
+  border-radius: 8px;
+}
+.bell-panel {
+  position: absolute; top: calc(100% + 10px); right: 0;
+  width: 360px; max-height: 62vh; overflow: auto;
+  background: var(--surface); color: var(--ink);
+  border: 2px solid var(--ink);
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+  padding: 14px 16px 16px;
+  box-shadow: 4px 4px 0 rgba(17,17,17,.18);
+  z-index: 20;
+}
+.bell-panel-head {
+  display: flex; justify-content: space-between;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .18em; color: var(--ink-3);
+  border-bottom: 1px solid var(--ink); padding-bottom: 8px; margin-bottom: 4px;
+}
+.bell-row {
+  padding: 9px 6px; border-bottom: 1px dotted var(--line-soft);
+  cursor: pointer; position: relative;
+}
+.bell-row:hover { background: var(--line-soft); }
+.bell-row.unread::before {
+  content: ""; position: absolute; left: -6px; top: 14px;
+  width: 6px; height: 6px; background: var(--red); border-radius: 50%;
+}
+.bell-kind {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .15em;
+  color: var(--red); border: 1px solid currentColor; padding: 0 5px; margin-right: 8px;
+}
+.bell-time { font-family: var(--mono); font-size: 9px; color: var(--ink-3); }
+.bell-title { font-size: 13px; font-weight: 700; margin-top: 4px; }
+.bell-row.unread .bell-title { color: var(--ink); }
+.bell-row:not(.unread) .bell-title { color: var(--ink-2); }
+.bell-body { font-size: 11.5px; color: var(--ink-3); line-height: 1.7; margin-top: 2px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bell-empty { font-size: 12.5px; color: var(--ink-3); padding: 14px 2px; }
+
+/* ── SwipeRow：通知行的滑动手感 ─────────────────────────────────────
+   壳由 swipe-row.js 建：.sw（定高+溢出裁切）> .sw-inner > [.sw-rail | .sw-row]。
+   抽屉没有圆角（全站卡片都是直角），删除红 = --red，已读块 = 深灰。
+   折叠动画：height/opacity 200ms cubic-bezier(.23,1,.32,1)。 */
+.sw {
+  position: relative;
+  overflow: hidden;
+  transition: height 200ms cubic-bezier(.23,1,.32,1), opacity 200ms cubic-bezier(.23,1,.32,1);
+}
+.sw + .sw { border-top: 1px dotted var(--line-soft); }
+.sw-inner { position: relative; overflow: hidden; height: 100%; }
+.sw-rail {
+  position: absolute; inset: 0;
+  background: #3D3D3D;
+}
+.sw-act {
+  position: absolute; top: 0; height: 100%;
+  width: 72px; padding: 0; border: 0; cursor: pointer;
+  background: transparent; color: #F2F1EC;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+  display: grid; place-items: center;
+  -webkit-tap-highlight-color: transparent;
+}
+.sw-act .sw-act-in {
+  display: grid; justify-items: center; gap: 4px;
+  transition: transform 160ms cubic-bezier(.23,1,.32,1);
+}
+.sw-act:active .sw-act-in { transform: scale(.94); }
+.sw-sec.is-dim { opacity: .45; }
+.sw-block {
+  position: absolute; top: 0; left: calc(100% - 72px);
+  width: 100%; height: 100%;
+  background: var(--red); color: #fff;
+  overflow: hidden;
+}
+.sw-primary { position: absolute; top: 0; left: 0; }
+.sw-surface {
+  position: relative; z-index: 1;
+  height: 100%;
+  background: var(--surface);
+  touch-action: pan-y;
+  cursor: grab;
+}
+.sw[data-dragging] .sw-surface { cursor: grabbing; }
+.sw[data-dragging] .sw-surface * { user-select: none; }
+.bell-row { user-select: none; }
+
+/* ── 悬浮便签窗：吸附球 + 展开卡（memo-widget.js）───────────────────
+   层级：GhostFibers 2000 < 顶栏 2100 < 便签 2200。
+   球只露 18px 贴边；卡从贴边侧长出（transform-origin 由 JS 按边设）。 */
+.memo-root { display: contents; }
+.memo-ball {
+  position: fixed; z-index: 2200;
+  width: 36px; height: 56px;
+  background: var(--surface); color: var(--ink);
+  border: 2px solid var(--ink);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  cursor: grab; user-select: none; touch-action: none;
+  box-shadow: 3px 3px 0 rgba(17,17,17,.18);
+  transition: border-color .15s linear;
+}
+.memo-ball[data-dragging] { cursor: grabbing; }
+.memo-ball[data-active] { border-color: var(--red); }
+.memo-ball[data-empty="1"] { opacity: .55; }
+.memo-ball-no {
+  font-family: var(--mono); font-size: 15px; font-weight: 900; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.memo-ball[data-empty="1"] .memo-ball-no { color: var(--ink-3); }
+.memo-ball-tag {
+  font-family: var(--mono); font-size: 6.5px; letter-spacing: .14em; color: var(--ink-3);
+}
+.memo-ball:hover { border-color: var(--red); }
+
+.memo-card {
+  position: fixed; z-index: 2200;
+  width: 320px; height: 420px;
+  background: var(--surface); color: var(--ink);
+  border: 2px solid var(--ink);
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+  box-shadow: 5px 5px 0 rgba(17,17,17,.18);
+  padding: 12px 14px 10px;
+  display: flex; flex-direction: column;
+  opacity: 0; transform: scale(.85); pointer-events: none;
+  transition: opacity 160ms cubic-bezier(.23,1,.32,1), transform 160ms cubic-bezier(.23,1,.32,1);
+}
+.memo-card[data-open="1"] { opacity: 1; transform: scale(1); pointer-events: auto; }
+.memo-card[data-side="right"] { right: 22px; }
+.memo-card[data-side="left"] { left: 22px; }
+/* fixed 无 top/bottom 会停在文档流的静态位置（实测卡落到 y=2922 页底），
+   必须给垂直锚点；水平吸附边由 data-side 决定。 */
+.memo-card { bottom: 84px; }
+.memo-card-head {
+  display: flex; align-items: baseline; gap: 8px;
+  border-bottom: 1px solid var(--ink); padding-bottom: 8px; margin-bottom: 8px;
+}
+.memo-card-ttl {
+  font-family: var(--mono); font-size: 10px; letter-spacing: .18em; color: var(--ink-3);
+  flex: 1 1 auto;
+}
+.memo-card-count { font-family: var(--mono); font-size: 10px; color: var(--red); }
+.memo-x {
+  border: 0; background: transparent; cursor: pointer;
+  font-size: 15px; line-height: 1; color: var(--ink-3); padding: 0 2px;
+}
+.memo-x:hover { color: var(--ink); }
+.memo-inputwrap { border-bottom: 1px dotted var(--line); padding-bottom: 6px; margin-bottom: 4px; }
+.memo-input {
+  width: 100%; border: 0; outline: 0; background: transparent;
+  font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--ink);
+}
+.memo-input::placeholder { color: var(--ink-3); }
+.memo-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+.memo-list::-webkit-scrollbar { width: 4px; }
+.memo-list::-webkit-scrollbar-thumb { background: var(--line); }
+.memo-row {
+  display: flex; align-items: center; padding: 4px 10px 4px 4px;
+  min-height: 44px; box-sizing: border-box;
+}
+.memo-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  border-top: 1px dotted var(--line-soft); padding-top: 6px; margin-top: 4px;
+}
+.memo-clear {
+  border: 0; background: transparent; cursor: pointer;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--ink-3);
+  padding: 0;
+}
+.memo-clear:hover { color: var(--red); }
+.memo-foot-n { font-size: 9px; color: var(--ink-3); }
+
+/* ── SpringCheck（纸墨配色：墨框墨填充、纸白对勾、红删除线）────────── */
+.sc {
+  display: inline-flex; align-items: center; gap: 10px;
+  min-height: 36px; padding: 0; border: 0; outline: 0;
+  background: transparent; cursor: pointer; text-align: left;
+  font-size: 13.5px; font-weight: 500; color: var(--ink);
+  letter-spacing: -.01em; line-height: 1.25;
+  -webkit-tap-highlight-color: transparent; user-select: none;
+  flex: 1 1 auto; min-width: 0;
+}
+.sc-boxwrap {
+  flex: none; width: 22px; height: 22px;
+  transition: transform 160ms cubic-bezier(.23,1,.32,1);
+}
+.sc-box {
+  position: relative; display: grid; place-items: center;
+  width: 100%; height: 100%; border-radius: 2px; overflow: hidden;
+}
+.sc-ring {
+  position: absolute; inset: 0; border-radius: inherit; opacity: .28;
+  box-shadow: inset 0 0 0 2px var(--ink);
+  transition: opacity 120ms linear;
+}
+.sc:hover .sc-ring { opacity: .5; }
+.sc-fill {
+  position: absolute; inset: 0; border-radius: inherit;
+  background: var(--ink); transform: scale(0);
+}
+.sc-box svg {
+  position: relative; width: 68%; height: 68%;
+  fill: none; stroke: var(--bg); stroke-width: 2.6;
+  stroke-linecap: round; stroke-linejoin: round; overflow: visible;
+}
+.sc-wordwrap { position: relative; display: inline-block; min-width: 0; }
+.sc-word { display: inline-block; overflow-wrap: anywhere; }
+.sc-rule {
+  position: absolute; top: 46%; left: 0; right: 0; height: 1.5px;
+  background: var(--red); border-radius: 2px; pointer-events: none;
+  transform-origin: left center; transform: scaleX(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .memo-card { transition: none; }
+  .sc-boxwrap { transition: none; }
+}
+
+/* 便签球投影按吸附边镜像：右贴边时朝右的投影被屏幕裁掉（显平），
+   左贴边时全露在页面内侧（显双层）—— 两边统一为「阴影落在内侧」。
+   覆盖放文件尾，压过上面 .memo-ball 的基础规则。 */
+.memo-ball[data-side="right"] { box-shadow: -3px 3px 0 rgba(17,17,17,.18); }
+.memo-ball[data-side="left"] { box-shadow: 3px 3px 0 rgba(17,17,17,.18); }
+
+/* ── 低动效模式（设置页开关）：html.tb-lowfx ────────────────────────
+   背景纤维 display:none 即停 —— ghostfibers 的 IntersectionObserver
+   会在不可见时停 rAF、恢复显示时自动续帧，这里只管藏。 */
+html.tb-lowfx #gf-bg { display: none; }
+
+
+/* ── 分类 chips（答疑记录筛选）──────────────────────────────────────
+   mono 小签、方角；选中 = 墨底纸字。color=None 从源头去掉 .text-primary。 */
+.filter-head { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin: 2px 0 4px; }
+.chip-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; flex: 0 1 auto; }
+.cat-chip.q-btn {
+  min-height: 0 !important; padding: 3px 10px !important;
+  background: transparent; border: 1px solid var(--ink-3); border-radius: 0;
+  color: var(--ink-2) !important; box-shadow: none !important;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+}
+.cat-chip.q-btn:hover { border-color: var(--ink); color: var(--ink) !important; }
+.cat-chip.q-btn.on {
+  background: var(--ink); border-color: var(--ink); color: var(--bg) !important;
+}
+
+
+/* ── 首用引导卡（第二梯队⑤）：三步走，storage 记标志只出现一次 ── */
+.intro-card { margin-bottom: 16px; }
+.intro-steps {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px;
+  margin: 10px 0 14px;
+}
+.intro-steps > div {
+  font-size: 12.5px; line-height: 1.8; color: var(--ink-2);
+  border-top: 1px solid var(--line-soft); padding-top: 8px;
+}
+.intro-steps b {
+  display: block; font-family: var(--mono); font-size: 11px; letter-spacing: .08em;
+  color: var(--ink); margin-bottom: 3px;
+}
+@media (max-width: 900px) { .intro-steps { grid-template-columns: 1fr; } }
+
+/* ── ①相似问题推荐：提问框下方「去公开问答」的行内入口 ── */
+.sim-jump {
+  display: inline-block; margin: 6px 0 2px;
+  font-family: var(--mono); font-size: 11px; letter-spacing: .08em;
+  color: var(--red); border-bottom: 1px solid var(--red);
+  cursor: pointer; user-select: none;
+}
+.sim-jump:hover { opacity: .75; }
+
+/* ── ②便签行「转清单」：悬停整行时出现在右缘的小按钮 ── */
+.memo-row { position: relative; }
+.memo-conv {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  font-family: var(--mono); font-size: 9px; letter-spacing: .12em;
+  color: var(--ink-2); background: var(--bg); border: 1px solid var(--ink-3);
+  padding: 2px 6px; cursor: pointer; opacity: 0; transition: opacity .15s; z-index: 3;
+}
+.sw-row:hover .memo-conv, .memo-conv:focus-visible { opacity: 1; }
+.memo-conv:hover { color: var(--red); border-color: var(--red); }

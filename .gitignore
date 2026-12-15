@@ -18,3 +18,6 @@ data/raw/
 Thumbs.db
 *.log
 *.db.bak
+
+# NiceGUI 运行时存储（storage.user 的备忘录/清单数据，按浏览器会话落盘）
+nicegui-lab/.nicegui/
