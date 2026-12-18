@@ -1716,3 +1716,10 @@ html.tb-lowfx #gf-bg { display: none; }
     max-width: calc(100vw / var(--page-zoom, 1) - 32px);
   }
 }
+
+/* ── 宽屏档区块间距收紧：44→28（zoom 后视觉 73→47）──
+   答疑台↔写作台↔预演台的间隔随 zoom 等比放大后偏松，宽屏档单独收紧。
+   调参入口：改这里的 28px；窄屏（<1540）仍是 44px 不变。 */
+@media (min-width: 1540px) {
+  .sec { margin-top: 28px; }
+}
