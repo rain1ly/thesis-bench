@@ -53,7 +53,7 @@ CSS = (LAB / "theme.css").read_text(encoding="utf-8")
 # 前三者的挂载统一由 fx.js 的 mountAll 触发，背景是自挂载。
 JS = "\n".join(
     (LAB / name).read_text(encoding="utf-8")
-    for name in ("fx.js", "techtext.js", "glideselect.js", "ghostfibers.js", "swipe-row.js", "memo-widget.js", "widescreen.js")
+    for name in ("fx.js", "techtext.js", "glideselect.js", "ghostfibers.js", "swipe-row.js", "memo-widget.js")
 )
 
 # 空库自动长出来：云端容器重启、评委刚 clone，都不该看到空页面。
@@ -134,22 +134,6 @@ async def index() -> None:
 
     # 悬浮便签：fixed 定位，放版面外（切身份时随 on_identity 重建换清单）
     memo_section()
-
-    # ── 临时诊断条（排查宽屏缩放用，定位后删）──
-    ui.run_javascript("""
-      const b = document.createElement('div');
-      b.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999;' +
-        'background:#111;color:#F2F1EC;font:12px Consolas;padding:5px 10px';
-      const upd = () => {
-        const w = document.querySelector('.wrap');
-        b.textContent = 'innerWidth=' + window.innerWidth +
-          '  zoom=' + (w ? (getComputedStyle(w).zoom || '1') : '?');
-      };
-      window.addEventListener('resize', upd);
-      setInterval(upd, 800);
-      upd();
-      document.body.appendChild(b);
-    """)
 
 
 if __name__ in {"__main__", "__mp_main__"}:

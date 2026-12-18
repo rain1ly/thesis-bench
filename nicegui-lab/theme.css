@@ -1682,12 +1682,15 @@ html.tb-lowfx #gf-bg { display: none; }
 .sw-row:hover .memo-conv, .memo-conv:focus-visible { opacity: 1; }
 .memo-conv:hover { color: var(--red); border-color: var(--red); }
 
-/* ── 宽屏等比放大（≥1600）：顶栏与版心整体缩放，字体/边框/间距同步放大 ──
-   缩放值不写死：widescreen.js 按「版心视觉宽 = 视口 − 360」动态算
-   （zoom = (vw−360)/1240，夹在 1–1.8），写进 --page-zoom；这里只消费。
-   1920 屏 ≈ ×1.26，2560 屏 ≈ ×1.76 —— 任何宽屏两侧都只留约 180。
-   悬浮件（便签球/卡、准星 #tb-cursor、toast）挂 body 自身坐标，不进 zoom ——
-   它们按屏幕坐标定位，跟着缩会错位。 */
+/* ── 宽屏等比放大（≥1600）：顶栏与版心整体 ×1.25，字体/边框/间距同步放大 ──
+   悬浮件（便签球/卡、准星 #tb-cursor、toast）挂 body 自身坐标，不进这个 zoom ——
+   它们按屏幕坐标定位，跟着缩会错位。版心视觉宽度 1240×1.25≈1550，两侧各留约 185。 */
 @media (min-width: 1600px) {
-  .tb-head, .wrap { zoom: var(--page-zoom, 1.25); }
+  .tb-head, .wrap { zoom: 1.25; }
+}
+
+/* ── 1500–1599 档：Windows 125% 显示缩放下浏览器逻辑宽只有 1536，吃不到 1600 档 ──
+   这档用 zoom 1.15：1536 下版心视觉 1426，两侧各约 55，不出横向滚动条。 */
+@media (min-width: 1500px) and (max-width: 1599px) {
+  .tb-head, .wrap { zoom: 1.15; }
 }
