@@ -422,8 +422,21 @@
       [].slice.call(list.querySelectorAll('.rail-tick')).forEach(function (t) { t.remove(); });
       tickNodes = []; tickCur = []; tickTgt = [];
 
-      var lr = list.getBoundingClientRect();
-      var boxes = items.map(function (li) { return li.getBoundingClientRect(); });
+      /* zoom 坐标系换算：gBCR 量到的是「视觉像素」（CSS px × 有效缩放），而写回的
+         top/left/--arc-x 是 CSS px（渲染时再乘 zoom）。不除回去小刻度就会双重
+         放大、整体漂移；大刻度（rl-marker）挂在条目上用百分比定位，所以没事。
+         有效缩放 = 视觉宽 / 布局宽（getComputedStyle().zoom 只反映元素自身的
+         zoom 属性，祖先 zoom 不算数 —— 第一次修复就栽在这）。zoom=1 时恒等。 */
+      var zr = nav.getBoundingClientRect();
+      var z = nav.offsetWidth > 0 ? zr.width / nav.offsetWidth : 1;
+      function mv(r) {
+        return { top: r.top / z, bottom: r.bottom / z,
+                 left: r.left / z, right: r.right / z,
+                 width: r.width / z, height: r.height / z };
+      }
+
+      var lr = mv(list.getBoundingClientRect());
+      var boxes = items.map(function (li) { return mv(li.getBoundingClientRect()); });
       itemY = boxes.map(function (b) { return b.top - lr.top + b.height / 2; });
       var c0 = itemY[0], cN = itemY[itemY.length - 1];
 
@@ -434,7 +447,7 @@
       /* 弧的量程：铺满竖栏时用竖栏的上下边界（留 8px 不贴边），
          否则退回「只在 5 项之间」。分段量程让最突点两侧都严格归零。 */
       var railEl = nav.closest('.rail');
-      var rr = (railEl || nav).getBoundingClientRect();
+      var rr = mv((railEl || nav).getBoundingClientRect());
       var topLimit = ARC_OVER_PAGE ? rr.top - lr.top + 8 : c0;
       var botLimit = ARC_OVER_PAGE ? rr.bottom - lr.top - 8 : cN;
       arcUp = Math.max(1, arcApex - topLimit);
