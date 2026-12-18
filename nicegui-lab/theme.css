@@ -1688,9 +1688,3 @@ html.tb-lowfx #gf-bg { display: none; }
 @media (min-width: 1600px) {
   .tb-head, .wrap { zoom: 1.25; }
 }
-
-/* ── 1500–1599 档：Windows 125% 显示缩放下浏览器逻辑宽只有 1536，吃不到 1600 档 ──
-   这档用 zoom 1.15：1536 下版心视觉 1426，两侧各约 55，不出横向滚动条。 */
-@media (min-width: 1500px) and (max-width: 1599px) {
-  .tb-head, .wrap { zoom: 1.15; }
-}
