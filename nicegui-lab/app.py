@@ -53,7 +53,7 @@ CSS = (LAB / "theme.css").read_text(encoding="utf-8")
 # 前三者的挂载统一由 fx.js 的 mountAll 触发，背景是自挂载。
 JS = "\n".join(
     (LAB / name).read_text(encoding="utf-8")
-    for name in ("fx.js", "techtext.js", "glideselect.js", "ghostfibers.js", "swipe-row.js", "memo-widget.js")
+    for name in ("fx.js", "techtext.js", "glideselect.js", "ghostfibers.js", "swipe-row.js", "memo-widget.js", "widescreen.js")
 )
 
 # 空库自动长出来：云端容器重启、评委刚 clone，都不该看到空页面。

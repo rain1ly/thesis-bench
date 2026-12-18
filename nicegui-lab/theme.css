@@ -1681,3 +1681,10 @@ html.tb-lowfx #gf-bg { display: none; }
 }
 .sw-row:hover .memo-conv, .memo-conv:focus-visible { opacity: 1; }
 .memo-conv:hover { color: var(--red); border-color: var(--red); }
+
+/* ── 宽屏等比放大（≥1540）：以「1920 视口 × zoom 1.25」为基准分布，
+   zoom = vw/1536 由 widescreen.js 动态算进 --page-zoom，任何 16:9 宽屏
+   得到与基准图严格相同的版心占比/留白/字号。悬浮件（便签/准星/toast）不缩。 */
+@media (min-width: 1540px) {
+  .tb-head, .wrap { zoom: var(--page-zoom, 1); }
+}
