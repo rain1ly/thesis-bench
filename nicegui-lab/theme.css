@@ -1699,3 +1699,20 @@ html.tb-lowfx #gf-bg { display: none; }
     height: calc((100vh - 104px) / var(--page-zoom, 1));
   }
 }
+
+/* ── 宽屏放大档顶栏减薄：padding 10→4，视觉高度约减两成 ──
+   只在 ≥1540 生效（放大后顶栏被等比放大，用户反馈偏大）；窄屏维持原 padding。 */
+@media (min-width: 1540px) {
+  .tb-head-in { padding-top: 4px; padding-bottom: 4px; }
+}
+
+/* ── 宽屏档版心不居中：左贴近视口左缘（16px CSS），向右铺满到右缘 ──
+   max-width 用 100vw/zoom 换算（zoom 容器内 CSS px 会被乘回），减去两侧
+   外边距 32px。只动 ≥1540 档；窄屏版心仍居中。 */
+@media (min-width: 1540px) {
+  .tb-head-in, .wrap {
+    margin-left: 16px;
+    margin-right: 0;
+    max-width: calc(100vw / var(--page-zoom, 1) - 32px);
+  }
+}
