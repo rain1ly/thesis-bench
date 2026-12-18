@@ -208,12 +208,14 @@ def _data_block(on_reset=None) -> None:
 
         confirm.on_click(do_clear)
 
-    with ui.expansion("数据来源与清空").classes("tail-box"):
+    # group=tail-info：NiceGUI Expansion 原生手风琴参数——开一个自动合另一个。
+    # 必须走构造参数，.props() 后补的 group 在 JS 侧不注册（实测无效）。
+    with ui.expansion("数据来源与清空", group="tail-info").classes("tail-box") as e_clear:
         if not bootstrap.is_demo():
             ui.html(
                 '<div class="note">当前库<b>不是示例数据</b>，不提供一键清空。真实学生记录只能手工处理。</div>'
             )
-            return
+            return None
 
         from core.qa_seed import EXTERNAL_QUESTIONS, SEED
 
@@ -228,10 +230,12 @@ def _data_block(on_reset=None) -> None:
         kit.line_button("清空示例数据…", on_click=lambda: dlg.open())
         ui.html('<div class="note" style="margin-top:8px">清空之后，系统把这份库当真实数据对待，不会再自动载入。</div>')
 
+    return e_clear
+
 
 def _env_block() -> None:
     cfg = load_config()
-    with ui.expansion("环境自检 · 密钥与模型连通性").classes("tail-box"):
+    with ui.expansion("环境自检 · 密钥与模型连通性", group="tail-info").classes("tail-box") as e_env:
         tone = {"ok": ("ok", f"已读到密钥，来源：{cfg.source}"),
                 "placeholder": ("warn", f"文件找到了（{cfg.source}），但里面还是模板原文，密钥没填进去。"),
                 "invalid": ("warn", f"密钥只有 {len(cfg.api_key.strip())} 位，疑似复制不全。"),
@@ -267,6 +271,8 @@ def _env_block() -> None:
         ui.switch("低动效模式", value=low, on_change=lambda e: on_low(e.value)).props("dense")
         ui.html('<div class="note">低配机房的兜底：暂停背景纤维、关闭按钮火花与字标扫光，'
                 "其余功能不受影响。演示机卡顿时开这个。</div>")
+
+    return e_env
 
 
 def footer(actor, records) -> None:
