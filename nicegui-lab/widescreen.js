@@ -1,14 +1,17 @@
-/* 宽屏等比放大 —— 基准：1920 视口 × zoom 1.25（用户认可的那张分布图）。
-   等价于「有效视口恒为 1536」：zoom = vw / 1536，任何同比例屏都得到与
-   基准图相同的版心占比、留白与字号分布。用 clientWidth（不含滚动条）。
-   悬浮件（便签球/卡、准星 #tb-cursor、toast）挂 body 坐标系，不缩。 */
+/* 宽屏等比放大 —— 基准：网页全屏（F11）的 16:9 帧，即 1920×1080 × zoom 1.25。
+   缩放同时受宽、高约束：zoom = min(宽÷1536, 高÷864)，保证任何窗口状态下
+   「一屏竖向可见的内容量」都和基准帧一致（只看宽度的话，矮窗口会显得挤）。
+   F11 全屏（2560×1440）→ ×1.667，整屏是基准图的严格等比放大。
+   用 clientWidth/clientHeight（不含滚动条）。悬浮件（便签/准星/toast）不缩。 */
 (function () {
   'use strict';
-  var BASE = 1536;                       // 基准有效视口 = 1920 × 1.25
+  var BASE_W = 1536;                     // 1920 × 1.25
+  var BASE_H = 864;                      // 1080 × 1.25
   function apply() {
-    var vw = document.documentElement.clientWidth;
-    var z = vw >= BASE ? vw / BASE : 1;  // 不足基准宽不缩（基础版心 1240 本就够放）
-    document.documentElement.style.setProperty('--page-zoom', Math.min(z, 2.2).toFixed(4));
+    var de = document.documentElement;
+    var z = Math.min(de.clientWidth / BASE_W, de.clientHeight / BASE_H, 2.2);
+    z = Math.max(1, z);
+    de.style.setProperty('--page-zoom', z.toFixed(4));
   }
   window.addEventListener('resize', apply);
   apply();
