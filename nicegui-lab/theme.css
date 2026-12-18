@@ -1688,3 +1688,14 @@ html.tb-lowfx #gf-bg { display: none; }
 @media (min-width: 1540px) {
   .tb-head, .wrap { zoom: var(--page-zoom, 1); }
 }
+
+/* ── zoom 坐标系修正：rail 的 sticky top 与 100vh 高度会被 zoom 再乘一次 ──
+   （这就是「左边过度放大」的根因：尺子栏实际高 = 视口高 × zoom，比可视区
+   高出一大截。）除回 var(--page-zoom) 让它的可视高度仍然正好一屏。
+   zoom=1 时 calc 结果与原值相同，窄屏零影响。 */
+@media (min-width: 1540px) {
+  .rail {
+    top: calc(84px / var(--page-zoom, 1));
+    height: calc((100vh - 104px) / var(--page-zoom, 1));
+  }
+}
