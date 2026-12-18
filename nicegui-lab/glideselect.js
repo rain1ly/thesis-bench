@@ -301,9 +301,15 @@
       else open(false);
     }
 
-    function rowAt(y) {
+    function rowAt(clientY) {
       if (!scrub) return null;
-      var i = Math.floor((y - scrub.top - PAD) / step);
+      /* step 是 CSS 像素（设计行高），clientY/scrub.top 是视觉像素（含 zoom）——
+         不除回有效缩放，索引被放大 zoom 倍：点学生行落到老师行、
+         点老师行直接超出列表（缩放档实测）。视觉宽/布局宽反推有效缩放。 */
+      var r = host.getBoundingClientRect();
+      var z = host.offsetWidth > 0 ? r.width / host.offsetWidth : 1;
+      var y = (clientY - scrub.top) / z;
+      var i = Math.floor((y - PAD) / step);
       return i >= 0 && i < items.length ? i : null;
     }
 
