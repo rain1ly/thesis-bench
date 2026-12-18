@@ -1681,3 +1681,10 @@ html.tb-lowfx #gf-bg { display: none; }
 }
 .sw-row:hover .memo-conv, .memo-conv:focus-visible { opacity: 1; }
 .memo-conv:hover { color: var(--red); border-color: var(--red); }
+
+/* ── 宽屏等比放大（≥1600）：顶栏与版心整体 ×1.25，字体/边框/间距同步放大 ──
+   悬浮件（便签球/卡、准星 #tb-cursor、toast）挂 body 自身坐标，不进这个 zoom ——
+   它们按屏幕坐标定位，跟着缩会错位。版心视觉宽度 1240×1.25≈1550，两侧各留约 185。 */
+@media (min-width: 1600px) {
+  .tb-head, .wrap { zoom: 1.25; }
+}
