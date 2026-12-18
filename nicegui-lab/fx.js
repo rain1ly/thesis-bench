@@ -544,7 +544,11 @@
     var railHost = nav.closest('.rail') || nav;
     railHost.addEventListener('pointermove', function (e) {
       var r = list.getBoundingClientRect();
-      var y = e.clientY - r.top;
+      /* y 与 itemY/tickNodes.y 必须同处一个坐标系：量到的是视觉像素，
+         存的格子是 CSS 像素（已除缩放）—— 这里同样除回去，
+         否则指针在上、点亮的刻度在下（zoom 档实测）。 */
+      var z = r.width / (list.clientWidth || 1) || 1;
+      var y = (e.clientY - r.top) / z;
       items.forEach(function (li, i) {
         target[i] = smooth(Math.max(0, 1 - Math.abs(y - itemY[i]) / RADIUS));
       });
