@@ -957,11 +957,11 @@ border-top: 2px solid var(--ink); margin-top: 44px;
 }
 .tail-grid {
 display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px;
-display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px;
+/* 不拉伸：一个面板展开时，另一个保持自然高度，不跟着变成空白大框 */
+align-items: start;
 }
 @media (max-width: 900px) {
   .tail-grid {
-  grid-template-columns: 1fr;
   grid-template-columns: 1fr;
   }
 }
