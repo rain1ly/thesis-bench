@@ -108,6 +108,13 @@
       var v = parseFloat(getComputedStyle(host).getPropertyValue('--tt-size'));
       return v > 0 ? v : 64;
     }
+    /* 有效缩放 = 视觉宽 / 布局宽（宽屏等比方案给 .wrap 加了 zoom，
+       canvas 的背衬与指针坐标都要按它换算 —— getComputedStyle().zoom
+       只反映元素自身的 zoom 属性，祖先的不算数，必须用比值反推）。 */
+    function effScale() {
+      if (canvas.clientWidth < 1) return 1;
+      return canvas.getBoundingClientRect().width / canvas.clientWidth;
+    }
     function family() {
       return getComputedStyle(host).fontFamily || 'sans-serif';
     }
@@ -466,10 +473,11 @@
       if (sizeDirty) {
         sizeDirty = false;
         /* 量 canvas 而不是 host：canvas 是绝对定位、向上下各溢出 0.57 字号，
-           host 只是「字墨那一行」的命中区（见 theme.css）。量错就会把字缩掉。 */
+           host 只是「字墨那一行」的命中区（见 theme.css）。量错就会把字缩掉。
+           dpr 里并入有效缩放：zoom 容器会把 canvas 视觉放大，背衬不加密就会糊。 */
         width = Math.max(1, canvas.clientWidth);
         height = Math.max(1, canvas.clientHeight);
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        dpr = Math.min((window.devicePixelRatio || 1) * effScale(), 3.5);
         var pw = Math.round(width * dpr), ph = Math.round(height * dpr);
         if (canvas.width !== pw) canvas.width = pw;
         if (canvas.height !== ph) canvas.height = ph;
@@ -607,11 +615,14 @@
     function resize() { sizeDirty = true; layoutKey = ''; wake(); }
 
     /* 坐标一律相对 canvas —— host 只是命中区（比 canvas 矮），
-       拿 host 的 rect 换算，字母会整体偏上一截。 */
+       拿 host 的 rect 换算，字母会整体偏上一截。
+       clientX 是视觉像素，除以有效缩放换回 CSS px，才能和字母格子对上：
+       不除的话越往右偏差越大，行尾的 C/H 会永远打不中（实测）。 */
     function locate(e) {
       var r = canvas.getBoundingClientRect();
-      pointer.x = e.clientX - r.left;
-      pointer.y = e.clientY - r.top;
+      var z = effScale();
+      pointer.x = (e.clientX - r.left) / z;
+      pointer.y = (e.clientY - r.top) / z;
     }
     /* 「有几行正被指针压着」直接从 :hover 数，不自己加减计数 ——
        两行相邻时 enter/leave 的先后顺序不保证，手写计数会漏一个；
