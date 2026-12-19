@@ -23,7 +23,7 @@ from nicegui import app
 
 from core import rehearsal, rehearsal_store
 
-_PAPER = "#F2F1EC"
+_PAPER = "#EAE8E1"
 _INK = "#111111"
 _RED = "#E30613"
 _GRAY = "#6B6B66"

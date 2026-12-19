@@ -1,6 +1,6 @@
 /* 论文工坊 · NiceGUI 版 —— 设计系统移植
  * 目标：不给「换框架」这件事化妆，仍然用原来那套 token：
- * 纸底 #F2F1EC / 卡片纯白 / 2px 黑框 / 右上切角 / 一个信号红 #E30613。
+ * 纸底 #EAE8E1 / 卡片纯白 / 2px 黑框 / 右上切角 / 一个信号红 #E30613。
  * 差别只在于：这里不再需要跟框架抢样式，因为 DOM 是我们自己的。
  */
 :root {
@@ -9,7 +9,7 @@
   --ink-3: #6B6B6B;
   --line: #D9D7D0;
   --line-soft: #E4E2DB;
-  --bg: #F2F1EC;
+  --bg: #EAE8E1;
   --surface: #FFFFFF;
   --red: #E30613;
   --yellow: #F5E027;
@@ -1460,7 +1460,7 @@ body { background: transparent !important; }
 .sw-act {
   position: absolute; top: 0; height: 100%;
   width: 72px; padding: 0; border: 0; cursor: pointer;
-  background: transparent; color: #F2F1EC;
+  background: transparent; color: #EAE8E1;
   font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
   display: grid; place-items: center;
   -webkit-tap-highlight-color: transparent;
