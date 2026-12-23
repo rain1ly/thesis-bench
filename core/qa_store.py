@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -84,6 +85,19 @@ CREATE TABLE IF NOT EXISTS office_hours (
     weekday INTEGER NOT NULL,
     start   TEXT NOT NULL,
     end     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS thesis_versions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    student       TEXT NOT NULL,
+    filename      TEXT NOT NULL DEFAULT '',
+    char_count    INTEGER NOT NULL DEFAULT 0,
+    section_count INTEGER NOT NULL DEFAULT 0,
+    image_count   INTEGER NOT NULL DEFAULT 0,
+    table_count   INTEGER NOT NULL DEFAULT 0,
+    issue_count   INTEGER NOT NULL DEFAULT 0,
+    severe_count  INTEGER NOT NULL DEFAULT 0,
+    issues_json   TEXT NOT NULL DEFAULT '[]',
+    created_at    TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -974,3 +988,140 @@ def queue_position(record_id: int, db_path: str | Path | None = None) -> dict:
     if record_id not in ids:
         return {"waiting": False, "ahead": 0, "total": 0}
     return {"waiting": True, "ahead": ids.index(record_id), "total": len(ids)}
+
+
+# ---------------------------------------------------------------- 论文版本管理（#5）
+# 学生反复上传修改稿：每次上传留一版快照（问题清单 + 文档画像数值），
+# 与上一版对比得出「本次解决了哪些问题、新引入了哪些问题」，形成修改轨迹。
+# 关键是按「问题指纹」比对，而不是按条数 —— 总条数不变也可能是换了一批问题。
+def _issue_to_dict(issue) -> dict:
+    """兼容 Issue 数据类与已经序列化过的 dict。"""
+    if isinstance(issue, dict):
+        return {
+            "category": str(issue.get("category", "")),
+            "severity": str(issue.get("severity", "")),
+            "location": str(issue.get("location", "")),
+            "message": str(issue.get("message", "")),
+            "evidence": str(issue.get("evidence", "")),
+        }
+    return {
+        "category": str(getattr(issue, "category", "")),
+        "severity": str(getattr(issue, "severity", "")),
+        "location": str(getattr(issue, "location", "")),
+        "message": str(getattr(issue, "message", "")),
+        "evidence": str(getattr(issue, "evidence", "")),
+    }
+
+
+def issue_fingerprint(issue) -> str:
+    """问题指纹：类别 + 位置 + 题面。同一类同一处同一句话算「同一条问题」。"""
+    d = _issue_to_dict(issue)
+    return f"{d['category']}|{d['location']}|{d['message']}"
+
+
+def diff_issues(old_issues: list, new_issues: list) -> dict:
+    """两版问题清单的差异（纯函数）。
+
+    resolved   旧版有、新版没有 → 这次改好了
+    introduced 旧版没有、新版有 → 这次新引入（或改出了新问题）
+    unchanged  两版都有       → 还没处理
+    返回 {"resolved": [...], "introduced": [...], "unchanged": [...]}，元素为 issue dict。
+    """
+    old = [_issue_to_dict(i) for i in old_issues]
+    new = [_issue_to_dict(i) for i in new_issues]
+    old_map = {issue_fingerprint(i): i for i in old}
+    new_map = {issue_fingerprint(i): i for i in new}
+    return {
+        "resolved": [i for fp, i in old_map.items() if fp not in new_map],
+        "introduced": [i for fp, i in new_map.items() if fp not in old_map],
+        "unchanged": [i for fp, i in new_map.items() if fp in old_map],
+    }
+
+
+def save_version(
+    student: str,
+    filename: str,
+    char_count: int,
+    section_count: int,
+    image_count: int,
+    table_count: int,
+    issues: list,
+    db_path: str | Path | None = None,
+) -> int:
+    """保存一版上传快照；返回版本 id。
+
+    连续两次上传结果完全一致（同一份文件重复传）不新增行，返回已有版本 id ——
+    避免修改轨迹被重复上传刷屏。判定看：文件名 + 字数 + 图表数 + 问题清单。
+    """
+    name = (student or "").strip()
+    if not name:
+        raise ValueError("学生姓名不能为空")
+    clean = [_issue_to_dict(i) for i in issues]
+    issues_json = json.dumps(clean, ensure_ascii=False)
+    severe = sum(1 for i in clean if i["severity"] == "严重")
+    with session(db_path) as conn:
+        last = conn.execute(
+            "SELECT * FROM thesis_versions WHERE student = ? ORDER BY id DESC LIMIT 1", (name,)
+        ).fetchone()
+        if last and (
+            last["filename"] == filename
+            and last["char_count"] == int(char_count)
+            and last["image_count"] == int(image_count)
+            and last["table_count"] == int(table_count)
+            and last["issues_json"] == issues_json
+        ):
+            return int(last["id"])
+        cur = conn.execute(
+            "INSERT INTO thesis_versions (student, filename, char_count, section_count,"
+            " image_count, table_count, issue_count, severe_count, issues_json, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                name, filename, int(char_count), int(section_count),
+                int(image_count), int(table_count), len(clean), severe,
+                issues_json, _now(),
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def _version_row(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    try:
+        d["issues"] = json.loads(d.pop("issues_json") or "[]")
+    except (ValueError, TypeError):
+        d["issues"] = []
+    return d
+
+
+def list_versions(student: str, db_path: str | Path | None = None) -> list[dict]:
+    """某学生的全部版本，最新在前。"""
+    with session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM thesis_versions WHERE student = ? ORDER BY id DESC",
+            ((student or "").strip(),),
+        ).fetchall()
+    return [_version_row(r) for r in rows]
+
+
+def version_track(student: str, db_path: str | Path | None = None) -> list[dict]:
+    """修改轨迹：最新在前，每条带「相对上一版」的差异。
+
+    返回 [{version, delta: None | {resolved, introduced, unchanged}, previous_id}]；
+    最早一版 delta=None（基线，没有可比对象）。
+    """
+    versions = list_versions(student, db_path=db_path)   # 新 → 旧
+    out: list[dict] = []
+    for idx, v in enumerate(versions):
+        older = versions[idx + 1] if idx + 1 < len(versions) else None
+        delta = diff_issues(older["issues"], v["issues"]) if older else None
+        out.append({"version": v, "delta": delta, "previous_id": older["id"] if older else None})
+    return out
+
+
+def clear_versions(student: str, db_path: str | Path | None = None) -> int:
+    """清空某学生的版本历史（回退用），返回删除条数。"""
+    with session(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM thesis_versions WHERE student = ?", ((student or "").strip(),)
+        )
+        return cur.rowcount

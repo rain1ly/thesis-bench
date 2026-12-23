@@ -43,12 +43,16 @@ def render(actor, refresh) -> None:
     with ui.element("div").style("display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px"):
         # on_upload 把 refresh 一起带进去：refreshable 是每个客户端一份，
         # 存到模块级变量里会让 A 的上传去刷 B 的页面。
-        ui.upload(on_upload=lambda e: _on_upload(e, refresh), auto_upload=True).props(
-            'accept=.docx flat bordered label="上传 docx"'
-        )
+        # 学生上传时把姓名也带上：每次上传留一版快照进修改轨迹（#5 版本管理）。
+        ui.upload(
+            on_upload=lambda e: _on_upload(e, refresh, "" if actor.is_teacher else actor.name),
+            auto_upload=True,
+        ).props('accept=.docx flat bordered label="上传 docx"')
         ui.html('<span class="mono" style="color:#6B6B6B">上传后立即按四类规则检查，不调模型</span>')
 
     _result(refresh)
+    if not actor.is_teacher:
+        _versions_panel(actor)
 
 
 def _progress_card(actor) -> None:
@@ -89,7 +93,7 @@ def _progress_card(actor) -> None:
     card()
 
 
-async def _on_upload(e: events.UploadEventArguments, refresh) -> None:
+async def _on_upload(e: events.UploadEventArguments, refresh, student: str = "") -> None:
     """上传即检查。
 
     踩过的坑：NiceGUI 4 的 UploadEventArguments 只有 `.file`，没有旧的 `.content`。
@@ -101,10 +105,10 @@ async def _on_upload(e: events.UploadEventArguments, refresh) -> None:
     except Exception as exc:  # noqa: BLE001
         kit.notify(f"读取文件失败：{exc}", type="negative")
         return
-    await _analyze(raw, e.file.name or "上传.docx", refresh)
+    await _analyze(raw, e.file.name or "上传.docx", refresh, student)
 
 
-async def _analyze(raw: bytes, name: str, refresh) -> None:
+async def _analyze(raw: bytes, name: str, refresh, student: str = "") -> None:
     # 解析一份 docx 是纯 CPU，但对 30 页文档也有几百毫秒；丢进线程，
     # 免得别人的页面跟着一起顿一下（NiceGUI 只有一个事件循环）。
     try:
@@ -112,7 +116,26 @@ async def _analyze(raw: bytes, name: str, refresh) -> None:
         # parser 拿到的是文件流，filename 会退化成 "<io.BytesIO object at 0x…>"。
         # 界面上要显示真实文件名，所以这里回填。
         profile.filename = name
-        state.put("writing", {"name": name, "profile": profile, "issues": issues, "error": ""})
+        # 版本管理（#5）：学生每次上传成功即留一版快照（同一份重复传不刷屏）
+        version_id = None
+        if student:
+            version_id = await asyncio.to_thread(
+                qa_store.save_version,
+                student,
+                name,
+                profile.char_count,
+                len(profile.sections),
+                profile.image_count,
+                profile.table_count,
+                issues,
+            )
+        state.put(
+            "writing",
+            {
+                "name": name, "profile": profile, "issues": issues, "error": "",
+                "student": student, "version_id": version_id,
+            },
+        )
     except Exception as exc:  # noqa: BLE001
         state.put("writing", {"name": name, "profile": None, "issues": [], "error": f"{type(exc).__name__} — {exc}"})
     kit.notify(f"已检查：{name}", type="positive")
@@ -228,3 +251,91 @@ def _result(refresh) -> None:
         f'<div class="note" style="margin-top:10px">文件：{kit.esc(profile.filename)}　|　'
         "检查项：文献引用、图表悬空、章节结构、标题承诺</div>"
     )
+
+
+def _issue_rows_html(items, prefix: str = "") -> str:
+    """把差异里的问题条目渲染成「记录卡」样式的小行。"""
+    return "".join(
+        f'<div class="rec"><div class="q">{prefix}【{kit.esc(i["severity"])} · {kit.esc(i["category"])}】'
+        f'{kit.esc(i["message"])}</div><div class="sub">{kit.esc(i["location"])}</div></div>'
+        for i in items
+    )
+
+
+def _versions_panel(actor) -> None:
+    """#5 论文版本管理：修改轨迹 —— 每次上传留一版，与上一版对比。"""
+    track = qa_store.version_track(actor.name)
+    ui.html('<div class="eyebrow" style="margin:16px 0 4px">修改轨迹 ／ VERSION TRACK</div>')
+    if not track:
+        ui.html(
+            '<div class="note">每次上传自动留一版快照。传第二版起，这里会显示「这次解决了什么、'
+            '新引入了什么」。</div>'
+        )
+        return
+    total = len(track)
+
+    # 最新一版的对比摘要（本次上传相对上一版）
+    newest = track[0]
+    if newest["delta"] is None:
+        ui.html('<div class="note">这是第一版（基线版）。再传一版，这里就能看到这轮修改解决与新增的问题。</div>')
+    else:
+        d = newest["delta"]
+        body = (
+            f'<div class="mono">本次上传（{kit.esc(newest["version"]["filename"])}）对比上一版 V{total - 1}</div>'
+            f'<div class="{"ok-line" if d["resolved"] else "note"}" style="margin-top:6px">'
+            f'解决了 {len(d["resolved"])} 条　·　新引入 {len(d["introduced"])} 条　·　'
+            f'仍存在 {len(d["unchanged"])} 条</div>'
+        )
+        if d["resolved"]:
+            body += _issue_rows_html(d["resolved"], "✔ 已解决　")
+        if d["introduced"]:
+            body += _issue_rows_html(d["introduced"], "＋ 新引入　")
+        if not d["resolved"] and not d["introduced"]:
+            body += '<div class="note">问题清单与上一版完全相同 —— 没有改好，也没有改坏。</div>'
+        ui.html(
+            f'<div class="card" style="margin-top:8px"><div class="inner">'
+            f'<div class="eyebrow">本次对比 ／ LATEST DIFF</div>{body}</div></div>'
+        )
+
+    for idx, item in enumerate(track):
+        v = item["version"]
+        d = item["delta"]
+        no = total - idx
+        if d is None:
+            tail = "首版基线"
+        else:
+            tail = (
+                f'解决 {len(d["resolved"])} 条 ／ 新引入 {len(d["introduced"])} 条 ／ '
+                f'仍存在 {len(d["unchanged"])} 条'
+            )
+        head = f"V{no}　{v['created_at']}　{v['filename'][:26]}　·　{tail}"
+        with ui.expansion(head).classes("rec-x"):
+            kit.meta_line(
+                [
+                    f"{v['char_count']} 字",
+                    f"{v['section_count']} 章",
+                    f"{v['image_count']} 图",
+                    f"{v['table_count']} 表",
+                    f"问题 {v['issue_count']}（严重 {v['severe_count']}）",
+                ]
+            )
+            if d is None:
+                ui.html('<div class="note">首版基线，没有上一版可比。之后每次上传都会留下差异。</div>')
+                continue
+            if not d["resolved"] and not d["introduced"] and not d["unchanged"]:
+                ui.html('<div class="ok-line">这一版没有检出问题。</div>')
+            if d["resolved"]:
+                ui.html(
+                    f'<div class="ok-line" style="margin-top:6px">这次解决了 {len(d["resolved"])} 条：</div>'
+                    + _issue_rows_html(d["resolved"])
+                )
+            if d["introduced"]:
+                ui.html(
+                    f'<div class="warn-line" style="margin-top:6px">这次新引入 {len(d["introduced"])} 条：</div>'
+                    + _issue_rows_html(d["introduced"])
+                )
+            if d["unchanged"]:
+                ui.html(
+                    f'<div class="note" style="margin-top:6px">仍存在 {len(d["unchanged"])} 条：</div>'
+                    + _issue_rows_html(d["unchanged"])
+                )
