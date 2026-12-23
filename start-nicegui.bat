@@ -14,14 +14,12 @@ if %errorlevel%==0 (
 echo 正在启动论文工坊……服务窗口会最小化到任务栏，关掉那个窗口就是停服务。
 cd /d "%~dp0nicegui-lab"
 
-rem 优先用旁边的 .venv-nicegui；没有就退回本机工作区的 venv（小陈的机器）
-if exist "%~dp0nicegui-lab\.venv-nicegui\Scripts\python.exe" (
-  set PY=%~dp0nicegui-lab\.venv-nicegui\Scripts\python.exe
-) else (
-  set PY=C:\Users\rei\WorkBuddy\2026-10-24-13-03-59\.venv-nicegui\Scripts\python.exe
-)
+rem 优先用本地 .venv，其次仓库根 .venv，再其次系统 python
+set PY=python
+if exist "%~dp0nicegui-lab\.venv\Scripts\python.exe" set PY="%~dp0nicegui-lab\.venv\Scripts\python.exe"
+if exist "%~dp0.venv\Scripts\python.exe" set PY="%~dp0.venv\Scripts\python.exe"
 
-start "论文工坊服务" /min "%PY%" app.py
+start "论文工坊服务" /min %PY% app.py
 
 rem ── 等端口就绪（最多 30 秒）────────────────────────
 set /a tries=0

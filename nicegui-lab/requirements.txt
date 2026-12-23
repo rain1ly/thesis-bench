@@ -1,11 +1,13 @@
 # 论文工坊 · ThesisBench（NiceGUI 版）运行依赖
 #
-# 第三方只有这三个，其余全部是标准库（sqlite3 / asyncio / html / json ...）。
+# 第三方只有这四个，其余全部是标准库（sqlite3 / asyncio / html / json ...）。
 # core 层是纯 Python：ai_client 的 openai 是**懒加载**——不装也能跑全站，
-# 只是「AI 起草」功能降级为"记录问题、导师手动答复"。
+# 只是「AI 起草 / 评委追问」降级为人工处理。
 # 安装：pip install -r requirements.txt
 # 启动：python app.py   （或双击 run.bat）
+# 完整复现步骤见仓库根 README.md
 
 nicegui>=4.2,<5
 python-docx>=1.2
 openai>=1.30
+python-dotenv>=1.0

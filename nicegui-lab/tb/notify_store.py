@@ -21,7 +21,7 @@ import sqlite3
 from pathlib import Path
 
 # app.py 会按 TB_DATA 环境变量覆盖这个路径（与 qa_store 同一规矩）
-DB_PATH = Path(r"C:\Users\rei\Desktop\work\data\notify.db")
+DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "notify.db"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS notifications(

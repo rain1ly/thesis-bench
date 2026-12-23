@@ -38,7 +38,7 @@ from reportlab.platypus import (
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "docs" / "技术文档.md"
-OUT = Path.home() / "Desktop" / "技术文档.pdf"
+OUT = ROOT / "docs" / "技术文档.pdf"
 
 FONT_DIR = Path("C:/Windows/Fonts")
 pdfmetrics.registerFont(TTFont("YaHei", str(FONT_DIR / "msyh.ttc"), subfontIndex=0))
