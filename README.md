@@ -216,6 +216,7 @@ TB_DATA=./my-data TB_PORT=8602 python nicegui-lab/app.py
 |---|---|
 | 技术文档（Markdown / PDF） | `docs/技术文档.md` / `docs/技术文档.pdf` |
 | AI 协作说明 | `docs/AI协作说明.md` |
+| AI 对话快照 / 协作过程记录 | `docs/AI协作过程记录.md`、`docs/ai-snapshots/`（成品 docx：`素材-ng/AI协作过程记录.docx`） |
 | 视频演示分镜表 | 桌面 / 工作区《视频演示分镜表.docx》（`scripts/make_storyboard_docx.py` 生成） |
 | 需求分析与功能实现清单 | `scripts/make_requirements_docx.py` 生成的 docx（工作区 `素材-ng/`） |
 | 作品介绍 | `scripts/make_intro_docx_ng.py` 生成的 docx（工作区 `素材-ng/`） |
