@@ -668,6 +668,29 @@ def _dashboard(actor, records) -> None:
         right="NEEDS ／ ACTION",
     )
 
+    # ── 答疑统计（#4）：本周数量 + 常见问题分布，了解学生集中痛点 ──
+    st = qa_store.weekly_stats(records)
+    ui.html(f'<div class="eyebrow" style="margin:14px 0 4px">本周答疑统计 ／ 自周一 {kit.esc(st["monday"])}</div>')
+    ui.html(
+        f'<div class="trail">· 本周新提问 <b>{st["week_asked"]}</b> 条　·　'
+        f'本周已答复 <b>{st["week_answered"]}</b> 条</div>'
+    )
+    if st["categories"]:
+        total = sum(st["categories"].values())
+        rows = sorted(st["categories"].items(), key=lambda kv: -kv[1])
+        kit.bars([(cat, n, f"{n} 条 · {n / total * 100:.0f}%") for cat, n in rows])
+        week_note = ""
+        if st["week_categories"]:
+            week_note = "　本周新增：" + "、".join(
+                f"{c}×{n}" for c, n in sorted(st["week_categories"].items(), key=lambda kv: -kv[1])
+            )
+        ui.html(
+            '<div class="note" style="margin-top:4px">常见问题分布（全部答疑按问题分类）—— '
+            f"哪类最多，班会就先讲哪类。{kit.esc(week_note)}</div>"
+        )
+    else:
+        ui.html('<div class="note">还没有答疑记录。</div>')
+
     ui.html('<div class="eyebrow" style="margin:12px 0 4px">晾置预警 ／ 待审核超过 3 天的问题</div>')
     if stale:
         for days, r in stale[:8]:

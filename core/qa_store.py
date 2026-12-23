@@ -711,3 +711,34 @@ def progress_alert(deadline: str, today: str | None = None) -> dict:
     if days <= 7:
         return {"tone": "warn", "days": days, "text": f"距截止还有 {days} 天（一周内）"}
     return {"tone": "ok", "days": days, "text": f"距截止还有 {days} 天"}
+
+
+# ---------------------------------------------------------------- 答疑统计（#4）
+def weekly_stats(records: list[QARecord], today: str | None = None) -> dict:
+    """本周（周一起）答疑数量 + 常见问题分类分布。纯函数，便于测试。
+
+    week_asked：本周新提问数；week_answered：本周内被「已通过」的条数（按 reviewed_at）；
+    categories：全部答疑按问题分类的条数；week_categories：其中本周新增的按分类计数。
+    """
+    from datetime import date, timedelta
+
+    base = date.fromisoformat(today) if today else date.today()
+    monday = (base - timedelta(days=base.weekday())).isoformat()
+    week_asked = 0
+    week_answered = 0
+    cats: dict[str, int] = {}
+    week_cats: dict[str, int] = {}
+    for r in records:
+        cats[r.category] = cats.get(r.category, 0) + 1
+        if (r.created_at or "")[:10] >= monday:
+            week_asked += 1
+            week_cats[r.category] = week_cats.get(r.category, 0) + 1
+        if r.status == "已通过" and (r.reviewed_at or "")[:10] >= monday:
+            week_answered += 1
+    return {
+        "monday": monday,
+        "week_asked": week_asked,
+        "week_answered": week_answered,
+        "categories": cats,
+        "week_categories": week_cats,
+    }
