@@ -721,6 +721,59 @@ def _todo(inbox, actor, refresh) -> None:
             ans = kit.text_area("答复（可直接修改草稿）", value=r.final_answer or "", height=130)
             note_box = kit.text_input("备注（学生可见，可选）")
 
+            # ── 快捷回复模板：内置公共 + 本人私有；点按钮整段插入，好的答复也能存成模板 ──
+            with ui.dialog() as tpl_save_dlg, ui.card().classes("idcard"):
+                ui.html('<div class="eyebrow">存为我的快捷模板</div>')
+                tpl_title = kit.text_input("模板标题（如：参考文献著录格式）")
+                with ui.element("div").style("display:flex;gap:10px;margin-top:12px"):
+                    kit.line_button("取消", on_click=tpl_save_dlg.close)
+
+                    def tpl_do_save(owner=actor.name, box=ans, tt=tpl_title):
+                        try:
+                            qa_store.add_template(owner, tt.value, (box.value or "").strip())
+                        except ValueError as ex:
+                            kit.notify(str(ex), type="warning")
+                            return
+                        kit.notify("已保存到「我的模板」，刷新面板后生效", type="positive")
+                        tpl_save_dlg.close()
+
+                    kit.line_button("保存", on_click=tpl_do_save, primary=True)
+
+            with ui.dialog() as tpl_mgr_dlg, ui.card().classes("idcard"):
+                ui.html('<div class="eyebrow">我的快捷模板</div>')
+                _mine = [t for t in qa_store.list_templates(actor.name) if t["owner"]]
+                if not _mine:
+                    ui.html('<div class="note">还没有私有模板。写好答复后点「存为我的模板」。</div>')
+                for t in _mine:
+                    with ui.element("div").style(
+                        "display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:8px"
+                    ):
+                        ui.html(f'<div class="note">{kit.esc(t["title"])}</div>')
+
+                        def tpl_rm(tid=t["id"]):
+                            qa_store.delete_template(tid, actor.name)
+                            tpl_mgr_dlg.close()
+                            tpl_mgr_dlg.open()
+
+                        kit.line_button("删除", on_click=tpl_rm)
+                kit.line_button("关闭", on_click=tpl_mgr_dlg.close)
+
+            # 模板直接渲染成一排按钮：点一下即插入，不做下拉（q-select 的选值同步不可靠）
+            with ui.element("div").style("display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"):
+                ui.html('<div class="note" style="flex-basis:100%">快捷模板（点一下整段插入）：</div>')
+                for t in qa_store.list_templates(actor.name):
+
+                    def tpl_insert(t=t, box=ans):
+                        cur = (box.value or "").rstrip()
+                        box.value = (cur + "\n\n" + t["content"]) if cur else t["content"]
+
+                    ui.button(
+                        ("★ " if not t["owner"] else "") + t["title"][:14],
+                        on_click=tpl_insert,
+                    ).props("outline dense size=sm")
+                kit.line_button("存为我的模板", on_click=tpl_save_dlg.open)
+                kit.line_button("管理我的模板", on_click=tpl_mgr_dlg.open)
+
             with ui.element("div").style("display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap"):
                 gate_btn = kit.line_button(
                     "✓ 已核对，可以入库" if GATE.get(r.id) else "我已核对这条答复"

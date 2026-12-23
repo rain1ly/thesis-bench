@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS reply_templates (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner      TEXT NOT NULL DEFAULT '',
+    title      TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT ''
+);
 """
 
 # 老库补列：加用户体系之前建的 qa 表没有这四列，直接 ALTER 会报错，
@@ -82,6 +89,44 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for name, ddl in MIGRATE_COLUMNS:
         if name not in have:
             conn.execute(f"ALTER TABLE qa ADD COLUMN {name} {ddl}")
+    _seed_builtin_templates(conn)
+
+
+# 内置快捷回复模板：owner 为空字符串 = 所有老师可见的公共模板。
+# 按 title 幂等播种 —— 每次启动都跑，已存在就跳过。
+BUILTIN_TEMPLATES: tuple[tuple[str, str], ...] = (
+    (
+        "参考文献著录格式（GB/T 7714）",
+        "参考文献请按 GB/T 7714—2015 格式著录：期刊 [1] 作者. 题名[J]. 刊名, 年, 卷(期): 起止页码；"
+        "专著 [2] 作者. 书名[M]. 版本. 出版地: 出版社, 年: 起止页码。"
+        "正文按出现顺序编号引用，与文末列表一一对应。",
+    ),
+    (
+        "图表编号与引用规范",
+        "图题置于图下方、表题置于表上方，按「图 1」「表 1」全文连续编号；"
+        "正文必须先引用后出现（如「如图 1 所示」），不得出现未被引用的图表。",
+    ),
+    (
+        "语言学术化表述",
+        "正文避免口语化表述（如「我觉得」「很多人认为」），改为客观陈述并给出依据或引用；"
+        "结论段逐条对应前文的分析，不引入新论据。",
+    ),
+    (
+        "数据来源与口径说明",
+        "请补充数据的来源、采集时间与筛选口径；与结论无关的字段要说明剔除理由，"
+        "避免答辩时被追问数据边界。",
+    ),
+)
+
+
+def _seed_builtin_templates(conn: sqlite3.Connection) -> None:
+    for title, content in BUILTIN_TEMPLATES:
+        conn.execute(
+            "INSERT INTO reply_templates (owner, title, content, created_at)"
+            " SELECT '', ?, ?, ?"
+            " WHERE NOT EXISTS (SELECT 1 FROM reply_templates WHERE owner = '' AND title = ?)",
+            (title, content, _now(), title),
+        )
 
 
 @dataclass
@@ -407,3 +452,56 @@ def find_similar(
 
     hits.sort(key=lambda x: -x[0])
     return hits[:limit]
+
+
+# ---------------------------------------------------------------- 快捷回复模板
+def add_template(
+    owner: str,
+    title: str,
+    content: str,
+    db_path: str | Path | None = None,
+) -> int:
+    """保存老师自己的快捷回复模板。内置模板（owner=''）不可被这个函数创建。"""
+    title = title.strip()
+    content = content.strip()
+    if not title:
+        raise ValueError("模板标题不能为空")
+    if not content:
+        raise ValueError("模板内容不能为空")
+    with session(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO reply_templates (owner, title, content, created_at) VALUES (?, ?, ?, ?)",
+            (owner.strip(), title, content, _now()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_templates(owner: str = "", db_path: str | Path | None = None) -> list[dict]:
+    """某位老师可用的全部模板 = 内置公共模板（owner=''）+ 本人私有的，内置在前。"""
+    with session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, owner, title, content FROM reply_templates"
+            " WHERE owner = '' OR owner = ?"
+            " ORDER BY CASE WHEN owner = '' THEN 0 ELSE 1 END, id",
+            (owner,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_template(template_id: int, db_path: str | Path | None = None) -> dict | None:
+    with session(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, owner, title, content FROM reply_templates WHERE id = ?",
+            (template_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_template(template_id: int, owner: str, db_path: str | Path | None = None) -> bool:
+    """删除模板。只能删自己的；内置公共模板（owner=''）谁都不能删。"""
+    with session(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM reply_templates WHERE id = ? AND owner = ? AND owner != ''",
+            (template_id, owner),
+        )
+        return cur.rowcount > 0
