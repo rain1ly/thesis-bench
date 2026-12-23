@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS faq (
     created_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS office_hours (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner   TEXT NOT NULL,
+    weekday INTEGER NOT NULL,
+    start   TEXT NOT NULL,
+    end     TEXT NOT NULL
+);
 """
 
 # 老库补列：加用户体系之前建的 qa 表没有这四列，直接 ALTER 会报错，
@@ -114,6 +121,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE students ADD COLUMN {name} {ddl}")
     _seed_builtin_templates(conn)
     _seed_builtin_faq(conn)
+    _seed_office_hours(conn)
 
 
 # 内置常见问题知识库（FAQ）：高频格式/写作问题，学生先自助查询。
@@ -809,3 +817,160 @@ def set_grade(name: str, grade: str, db_path: str | Path | None = None) -> None:
                 "INSERT INTO students (name, grade, created_at) VALUES (?, ?, ?)",
                 (name.strip(), grade.strip(), _now()),
             )
+
+
+# ---------------------------------------------------------------- 在线时段 / 排队（#6）
+# 解的问题：老师上线时间不固定，学生留言容易石沉大海。
+# 老师按「每周几 + 时段」登记在线窗口，学生提问前一眼看到；仍可离线留言，
+# 留言按提交时间排队，学生能看到自己排第几。
+WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+# 演示种子：只在新库播一次（meta 标记），不影响老师自己删改后的状态。
+_SEED_OFFICE_HOURS = (
+    ("张老师", ((1, "19:00", "21:00"), (3, "14:00", "16:00"))),
+    ("刘老师", ((2, "19:00", "21:00"),)),
+)
+
+
+def _hhmm_to_min(value: str) -> int:
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", (value or "").strip())
+    if not m:
+        raise ValueError(f"时间须为 HH:MM（如 19:00）：{value}")
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+def _min_to_hhmm(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def add_office_hour(
+    owner: str,
+    weekday: int,
+    start: str,
+    end: str,
+    db_path: str | Path | None = None,
+) -> int:
+    """老师登记一段每周在线窗口。weekday 0=周一 … 6=周日；start/end 为 HH:MM。"""
+    name = (owner or "").strip()
+    if not name:
+        raise ValueError("老师姓名不能为空")
+    if weekday not in range(7):
+        raise ValueError("星期必须是 0（周一）到 6（周日）")
+    s = _hhmm_to_min(start)
+    e = _hhmm_to_min(end)
+    if e <= s:
+        raise ValueError("结束时间必须晚于开始时间")
+    ss, ee = _min_to_hhmm(s), _min_to_hhmm(e)
+    with session(db_path) as conn:
+        dup = conn.execute(
+            "SELECT 1 FROM office_hours WHERE owner = ? AND weekday = ? AND start = ? AND end = ?",
+            (name, weekday, ss, ee),
+        ).fetchone()
+        if dup:
+            raise ValueError(f"{WEEKDAYS[weekday]} {ss}–{ee} 的时段已经存在")
+        cur = conn.execute(
+            "INSERT INTO office_hours (owner, weekday, start, end) VALUES (?, ?, ?, ?)",
+            (name, weekday, ss, ee),
+        )
+        return int(cur.lastrowid)
+
+
+def list_office_hours(owner: str = "", db_path: str | Path | None = None) -> list[dict]:
+    sql = "SELECT id, owner, weekday, start, end FROM office_hours"
+    args: list[object] = []
+    if owner:
+        sql += " WHERE owner = ?"
+        args.append(owner.strip())
+    sql += " ORDER BY weekday, start, id"
+    with session(db_path) as conn:
+        rows = conn.execute(sql, args).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_office_hour(hour_id: int, owner: str, db_path: str | Path | None = None) -> bool:
+    """只能删自己的时段。"""
+    with session(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM office_hours WHERE id = ? AND owner = ?",
+            (hour_id, (owner or "").strip()),
+        )
+        return cur.rowcount > 0
+
+
+def _seed_office_hours(conn: sqlite3.Connection) -> None:
+    flag = conn.execute("SELECT 1 FROM meta WHERE key = 'office_hours_seeded'").fetchone()
+    if flag:
+        return
+    count = conn.execute("SELECT COUNT(*) AS c FROM office_hours").fetchone()["c"]
+    if count == 0:
+        for owner, slots in _SEED_OFFICE_HOURS:
+            for wk, s, e in slots:
+                conn.execute(
+                    "INSERT INTO office_hours (owner, weekday, start, end) VALUES (?, ?, ?, ?)",
+                    (owner, wk, s, e),
+                )
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('office_hours_seeded', '1')")
+
+
+def office_status(
+    owner: str, now: datetime | None = None, db_path: str | Path | None = None
+) -> dict:
+    """某位老师此刻在不在线 + 下一个时段（纯计算，不写库；now 可传便于测试）。
+
+    返回 {online, current(在线时段或 None), next(『周二 19:00』或 ''), slots(本周全部时段)}。
+    """
+    slots = list_office_hours(owner, db_path=db_path)
+    now = now or datetime.now()
+    wd = now.weekday()
+    cur_min = now.hour * 60 + now.minute
+    current = None
+    for h in slots:
+        if h["weekday"] == wd and _hhmm_to_min(h["start"]) <= cur_min < _hhmm_to_min(h["end"]):
+            current = h
+            break
+    nxt = ""
+    for offset in range(8):
+        day = (wd + offset) % 7
+        cands = [
+            h for h in slots
+            if h["weekday"] == day
+            and (offset > 0 or _hhmm_to_min(h["start"]) > cur_min)
+        ]
+        if cands:
+            pick = min(cands, key=lambda h: _hhmm_to_min(h["start"]))
+            label = "今天" if offset == 0 else ("明天" if offset == 1 else WEEKDAYS[day])
+            nxt = f"{label} {pick['start']}"
+            break
+    return {"online": current is not None, "current": current, "next": nxt, "slots": slots}
+
+
+def queue_position(record_id: int, db_path: str | Path | None = None) -> dict:
+    """一条待审核问题在所属队列里的位置（#6 排队）。
+
+    队列口径与 identity.inbox 的分组一致：指派给某老师的问题排「该老师的队列」，
+    未指派公开问题排「公开池」。按提交时间（同时间按 id）先到先得。
+    返回 {waiting, ahead, total}；已答复（非待审核）waiting=False。
+    """
+    with session(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, status, assigned_to FROM qa WHERE id = ?", (record_id,)
+        ).fetchone()
+        if not row:
+            return {"waiting": False, "ahead": 0, "total": 0}
+        if row["status"] != "待审核":
+            return {"waiting": False, "ahead": 0, "total": 0}
+        if row["assigned_to"]:
+            peers = conn.execute(
+                "SELECT id FROM qa WHERE status = '待审核' AND assigned_to = ?"
+                " ORDER BY created_at, id",
+                (row["assigned_to"],),
+            ).fetchall()
+        else:
+            peers = conn.execute(
+                "SELECT id FROM qa WHERE status = '待审核' AND assigned_to = ''"
+                " AND visibility = '公开' ORDER BY created_at, id"
+            ).fetchall()
+    ids = [p["id"] for p in peers]
+    if record_id not in ids:
+        return {"waiting": False, "ahead": 0, "total": 0}
+    return {"waiting": True, "ahead": ids.index(record_id), "total": len(ids)}

@@ -197,6 +197,14 @@ def _ask_form(actor, thesis: str, advisor: str, refresh) -> None:
                     holder["teacher"] = advisor
                 else:
                     holder["teacher"] = ""
+                # 在线时段提示（#6）：选了哪位老师就显示谁的在线状态；公开池提示排队
+                if holder["teacher"]:
+                    _office_hint(holder["teacher"])
+                else:
+                    ui.html(
+                        '<div class="note" style="margin-top:6px">公开给所有老师：问题进公开池，'
+                        "任何在线老师都能接；提交后显示排队位置。</div>"
+                    )
 
             pick_holder()
 
@@ -338,6 +346,10 @@ def _ask_form(actor, thesis: str, advisor: str, refresh) -> None:
             thesis_title=thesis,
         )
         where = f"已派给 {target}" if target else "已放进公开池，任何老师都能接"
+        # 排队位置（#6）：提交完立刻告诉学生前面还有几条，别干等
+        q = qa_store.queue_position(rid)
+        if q["waiting"]:
+            where += f"，当前排在队列第 {q['ahead'] + 1} 位（队列共 {q['total']} 条待审核）"
         # 通知先写、且带兜底：handler 里任何一步 UI 操作都可能遇到
         # 「区块已被 refresh 删除」的竞态，通知绝不能因此丢失或拖垮主流程
         try:
@@ -488,6 +500,13 @@ def _my_records(actor, refresh) -> None:
                 )
             else:
                 ui.html('<div class="warn-line">还没有答复。</div>')
+                if r.status == "待审核":
+                    q = qa_store.queue_position(r.id)
+                    if q["waiting"]:
+                        ui.html(
+                            f'<div class="note" style="margin-top:4px">排队中：前面还有 {q["ahead"]} 条'
+                            f'（队列共 {q["total"]} 条待审核），先到先答。</div>'
+                        )
 
     count_line = ui.html("")
     list_box = ui.element("div")
@@ -591,6 +610,7 @@ def _teacher(actor, refresh) -> None:
         t_dash = ui.tab("班情")
         t_stu = ui.tab("我的学生")
         t_arc = ui.tab("沉淀库")
+        t_hours = ui.tab("在线时段")
 
     with ui.tab_panels(tabs, value=t_todo).classes("w-full"):
         with ui.tab_panel(t_todo):
@@ -601,6 +621,105 @@ def _teacher(actor, refresh) -> None:
             _students(actor, records)
         with ui.tab_panel(t_arc):
             _archive(records)
+        with ui.tab_panel(t_hours):
+            _office_hours(actor)
+
+
+def _office_hours(actor) -> None:
+    """老师每周在线时段（#6 预约/排队）：学生提问前就能看到你什么时候在线。"""
+
+    @ui.refreshable
+    def hours_body() -> None:
+        st = qa_store.office_status(actor.name)
+        if st["online"]:
+            cur = st["current"]
+            state_html = (
+                f'<div class="ok-line">● 当前在线（{kit.esc(cur["start"])}–{kit.esc(cur["end"])}）'
+                "—— 学生此刻提问响应最快。</div>"
+            )
+        elif st["next"]:
+            state_html = (
+                f'<div class="note">○ 当前不在线　·　下一时段 {kit.esc(st["next"])}。'
+                "不在线时学生也能留言，留言进待办队列按先后排。</div>"
+            )
+        else:
+            state_html = '<div class="warn-line">还没有设置在线时段 —— 学生端看不到你的在线时间。</div>'
+        ui.html(state_html)
+        slots = qa_store.list_office_hours(actor.name)
+        if not slots:
+            kit.empty("还没有在线时段。", "加一两段你常在线的时间，学生提问前就能看到。")
+            return
+        for s in slots:
+            with ui.element("div").style(
+                "display:flex;justify-content:space-between;align-items:center;"
+                "gap:12px;max-width:460px;margin-top:6px"
+            ):
+                ui.html(
+                    f'<div class="mono">周{kit.esc(qa_store.WEEKDAYS[s["weekday"]][1:])}　'
+                    f'{kit.esc(s["start"])}–{kit.esc(s["end"])}</div>'
+                )
+
+                def rm(hid=s["id"], label=f'{qa_store.WEEKDAYS[s["weekday"]]} {s["start"]}–{s["end"]}'):
+                    qa_store.delete_office_hour(hid, actor.name)
+                    kit.notify(f"已删除时段 {label}", type="positive")
+                    hours_body.refresh()
+
+                kit.line_button("删除", on_click=rm)
+
+    ui.html('<div class="eyebrow" style="margin:10px 0 4px">每周在线时段 ／ OFFICE HOURS</div>')
+    ui.html('<div class="note">学生提问前就能看到你什么时候在线；不在线时留言照常进待办排队。</div>')
+    hours_body()
+    with ui.element("div").style(
+        "display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:12px"
+    ):
+        wd_box = kit.select("星期", list(qa_store.WEEKDAYS), value="周二", width="120px")
+        start_box = kit.text_input("开始 (HH:MM)", value="19:00", width="140px")
+        end_box = kit.text_input("结束 (HH:MM)", value="21:00", width="140px")
+
+        def add() -> None:
+            try:
+                qa_store.add_office_hour(
+                    actor.name,
+                    qa_store.WEEKDAYS.index(wd_box.value),
+                    start_box.value,
+                    end_box.value,
+                )
+            except ValueError as ex:
+                kit.notify(str(ex), type="warning")
+                return
+            kit.notify(f"已添加：{wd_box.value} {start_box.value}–{end_box.value}", type="positive")
+            hours_body.refresh()
+
+        kit.line_button("添加时段", on_click=add, primary=True)
+
+
+def _office_hint(teacher: str) -> None:
+    """学生端：所选老师此刻在不在线 + 本周在线时段（提问前一眼可见）。"""
+    st = qa_store.office_status(teacher)
+    slots_txt = "、".join(
+        f'{qa_store.WEEKDAYS[h["weekday"]]} {h["start"]}–{h["end"]}' for h in st["slots"]
+    )
+    if st["online"]:
+        cur = st["current"]
+        ui.html(
+            f'<div class="ok-line" style="margin-top:6px">● {kit.esc(teacher)} 现在在线'
+            f'（{kit.esc(cur["start"])}–{kit.esc(cur["end"])}）—— 现在提问响应最快。'
+            + (f'<span class="note">　在线时段：{kit.esc(slots_txt)}</span>' if slots_txt else "")
+            + "</div>"
+        )
+    elif st["slots"]:
+        ui.html(
+            f'<div class="note" style="margin-top:6px">○ {kit.esc(teacher)} 现在不在线　·　'
+            f'下一时段 {kit.esc(st["next"])}　·　在线时段：{kit.esc(slots_txt)}。'
+            "不在线也能提问，留言会按先后排队。</div>"
+        )
+    else:
+        ui.html(
+            f'<div class="note" style="margin-top:6px">○ {kit.esc(teacher)} 还没设置在线时段'
+            " —— 留言照常进待办队列。</div>"
+        )
+        with ui.tab_panel(t_hours):
+            _office_hours(actor)
 
 
 def _question_clusters(records, threshold: float = 0.45, top: int = 5):
