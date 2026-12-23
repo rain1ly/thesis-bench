@@ -745,162 +745,236 @@ def _todo(inbox, actor, refresh) -> None:
     if not inbox:
         ui.html('<div class="ok-line">没有待处理的问题。</div>')
         return
-    ui.html('<div class="note" style="margin:8px 0">排序：点名找你的在前，隐私优先于公开，同组内按提交时间倒序。</div>')
-    for r in inbox:
-        kind = "priv" if r.is_private else "pub"
-        head = f"#{r.id:03d}　{r.student}　·　{r.category}　·　{r.question[:30]}"
-        with ui.expansion(head, value=len(inbox) == 1).classes(f"rec-x {kind}"):
-            thesis = r.thesis_title or qa_store.thesis_of(r.student)
-            kit.meta_line(
-                [
-                    "隐私" if r.is_private else "公开",
-                    f"点名 {actor.name}" if r.assigned_to else "公开池",
-                    r.stage,
-                    r.created_at,
-                    "AI 已起草" if r.ai_draft else "无草稿",
-                ]
-            )
-            ui.html(f'<div class="q" style="margin-top:6px">{kit.esc(r.question)}</div>')
-            ui.html(f'<div class="note">论文题目：{kit.esc(thesis or "（学生未填写）")}</div>')
+    holder = {"cat": "全部", "urg": "全部", "grade": "全部", "pick": set()}
+    grades = sorted({s.get("grade") or "" for s in qa_store.all_students()} - {""})
 
-            if r.ai_draft:
-                ui.html(
-                    '<div class="draft"><div class="mono">AI 草稿（仅供参考，可直接改）</div>'
-                    f'<div>{kit.esc(r.ai_draft)}</div></div>'
+    def keep(r) -> bool:
+        if holder["cat"] != "全部" and r.category != holder["cat"]:
+            return False
+        if holder["urg"] != "全部" and r.urgency != holder["urg"]:
+            return False
+        if holder["grade"] != "全部":
+            if (qa_store.get_student(r.student).get("grade") or "") != holder["grade"]:
+                return False
+        return True
+
+    # ── 筛选：问题类型 / 紧急程度 / 学生年级（#1）──
+    with ui.element("div").style("display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 4px;align-items:center"):
+        cat_sel = kit.select("问题类型", ["全部"] + list(qa_store.CATEGORIES), value="全部", width="150px")
+        urg_sel = kit.select("紧急程度", ["全部"] + list(qa_store.URGENCIES), value="全部", width="130px")
+        grd_sel = (
+            kit.select("学生年级", ["全部"] + grades, value="全部", width="130px") if grades else None
+        )
+        ui.html('<span class="note" style="margin:0">筛选即时生效；展开面板里可勾选多条做批量回复。</span>')
+
+    # ── 批量回复：一段统一答复，一次通过所有已勾选的相似问题 ──
+    with ui.element("div").style("display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:4px 0 8px"):
+        batch_box = kit.text_area("批量回复（已勾选的相似问题共用这段答复，同样须核对过内容）", height=56).style("min-width:420px;flex:1")
+
+        def do_batch():
+            ids = sorted(holder["pick"])
+            if not ids:
+                kit.notify("先在下方展开面板里勾选要批量回复的问题", type="warning")
+                return
+            try:
+                n = qa_store.batch_review(ids, batch_box.value or "")
+            except ValueError as ex:
+                kit.notify(str(ex), type="warning")
+                return
+            holder["pick"].clear()
+            kit.notify(f"已批量通过 {n} 条，答复已入库", type="positive")
+            todo_body.refresh()
+
+        kit.line_button("批量通过所选", on_click=do_batch, primary=True)
+
+    cat_sel.on_value_change(lambda e: (holder.update(cat=e.value or "全部"), todo_body.refresh()))
+    urg_sel.on_value_change(lambda e: (holder.update(urg=e.value or "全部"), todo_body.refresh()))
+    if grd_sel:
+        grd_sel.on_value_change(lambda e: (holder.update(grade=e.value or "全部"), todo_body.refresh()))
+
+    @ui.refreshable
+    def todo_body() -> None:
+        fresh = identity.inbox(qa_store.list_records(), actor.name)
+        shown = [r for r in fresh if keep(r)]
+        ui.html(f'<div class="note" style="margin:8px 0">排序：点名找你的在前，隐私优先于公开，同组内按提交时间倒序。　　当前显示 {len(shown)}/{len(fresh)} 条。</div>')
+        if not shown:
+            ui.html('<div class="ok-line">没有符合筛选条件的问题 —— 把筛选切回「全部」试试。</div>')
+            return
+        for r in shown:
+            kind = "priv" if r.is_private else "pub"
+            mark = ("★紧急 " if r.urgency == "紧急" else "") + (f"[{r.tags}] " if r.tags else "")
+            head = f"{mark}#{r.id:03d}　{r.student}　·　{r.category}　·　{r.question[:30]}"
+            with ui.expansion(head, value=len(inbox) == 1).classes(f"rec-x {kind}"):
+                thesis = r.thesis_title or qa_store.thesis_of(r.student)
+                kit.meta_line(
+                    [
+                        "隐私" if r.is_private else "公开",
+                        f"点名 {actor.name}" if r.assigned_to else "公开池",
+                        r.stage,
+                        r.created_at,
+                        "AI 已起草" if r.ai_draft else "无草稿",
+                    ]
                 )
+                ui.html(f'<div class="q" style="margin-top:6px">{kit.esc(r.question)}</div>')
+                ui.html(f'<div class="note">论文题目：{kit.esc(thesis or "（学生未填写）")}</div>')
 
-            ans = kit.text_area("答复（可直接修改草稿）", value=r.final_answer or "", height=130)
-            note_box = kit.text_input("备注（学生可见，可选）")
-
-            # ── 快捷回复模板：内置公共 + 本人私有；点按钮整段插入，好的答复也能存成模板 ──
-            with ui.dialog() as tpl_save_dlg, ui.card().classes("idcard"):
-                ui.html('<div class="eyebrow">存为我的快捷模板</div>')
-                tpl_title = kit.text_input("模板标题（如：参考文献著录格式）")
-                with ui.element("div").style("display:flex;gap:10px;margin-top:12px"):
-                    kit.line_button("取消", on_click=tpl_save_dlg.close)
-
-                    def tpl_do_save(owner=actor.name, box=ans, tt=tpl_title):
-                        try:
-                            qa_store.add_template(owner, tt.value, (box.value or "").strip())
-                        except ValueError as ex:
-                            kit.notify(str(ex), type="warning")
-                            return
-                        kit.notify("已保存到「我的模板」，刷新面板后生效", type="positive")
-                        tpl_save_dlg.close()
-
-                    kit.line_button("保存", on_click=tpl_do_save, primary=True)
-
-            with ui.dialog() as tpl_mgr_dlg, ui.card().classes("idcard"):
-                ui.html('<div class="eyebrow">我的快捷模板</div>')
-                _mine = [t for t in qa_store.list_templates(actor.name) if t["owner"]]
-                if not _mine:
-                    ui.html('<div class="note">还没有私有模板。写好答复后点「存为我的模板」。</div>')
-                for t in _mine:
-                    with ui.element("div").style(
-                        "display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:8px"
-                    ):
-                        ui.html(f'<div class="note">{kit.esc(t["title"])}</div>')
-
-                        def tpl_rm(tid=t["id"]):
-                            qa_store.delete_template(tid, actor.name)
-                            tpl_mgr_dlg.close()
-                            tpl_mgr_dlg.open()
-
-                        kit.line_button("删除", on_click=tpl_rm)
-                kit.line_button("关闭", on_click=tpl_mgr_dlg.close)
-
-            # 模板直接渲染成一排按钮：点一下即插入，不做下拉（q-select 的选值同步不可靠）
-            with ui.element("div").style("display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"):
-                ui.html('<div class="note" style="flex-basis:100%">快捷模板（点一下整段插入）：</div>')
-                for t in qa_store.list_templates(actor.name):
-
-                    def tpl_insert(t=t, box=ans):
-                        cur = (box.value or "").rstrip()
-                        box.value = (cur + "\n\n" + t["content"]) if cur else t["content"]
-
-                    ui.button(
-                        ("★ " if not t["owner"] else "") + t["title"][:14],
-                        on_click=tpl_insert,
-                    ).props("outline dense size=sm")
-                kit.line_button("存为我的模板", on_click=tpl_save_dlg.open)
-                kit.line_button("管理我的模板", on_click=tpl_mgr_dlg.open)
-
-            with ui.element("div").style("display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap"):
-                gate_btn = kit.line_button(
-                    "✓ 已核对，可以入库" if GATE.get(r.id) else "我已核对这条答复"
+                # ── 批量选择 + 标签 / 紧急程度（#1）──
+                cb = ui.checkbox("加入批量回复", value=(r.id in holder["pick"]))
+                cb.on_value_change(
+                    lambda e, rid=r.id: holder["pick"].add(rid) if e.value else holder["pick"].discard(rid)
                 )
-                if GATE.get(r.id):
-                    gate_btn.classes(add="gate-on")
-                ok_btn = kit.line_button("通过并入库", primary=True)
-                back_btn = kit.line_button("退回重问")
-                hint = ui.html(
-                    "" if GATE.get(r.id) else '<div class="note">入库前先点「我已核对这条答复」。</div>'
-                )
+                with ui.element("div").style("display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px"):
+                    tag_box = kit.text_input("标签（逗号分隔，如：格式,参考文献）", value=r.tags or "")
+                    urg_sw = ui.switch("紧急", value=(r.urgency == "紧急")).props("dense")
 
-            def toggle_gate(rid: int = r.id, btn=gate_btn, tip=hint) -> None:
-                GATE[rid] = not GATE.get(rid)
-                btn.text = "✓ 已核对，可以入库" if GATE[rid] else "我已核对这条答复"
-                if GATE[rid]:
-                    btn.classes(add="gate-on")
-                    tip.set_content("")
-                else:
-                    btn.classes(remove="gate-on")
-                    tip.set_content('<div class="note">入库前先点「我已核对这条答复」。</div>')
+                    def save_meta(rid=r.id, tb=tag_box, sw=urg_sw):
+                        v = qa_store.set_tags(rid, tb.value or "")
+                        qa_store.set_urgency(rid, "紧急" if sw.value else "普通")
+                        kit.notify(f"#{rid} 已保存：{v or '无标签'} · {'紧急' if sw.value else '普通'}", type="positive")
+                        todo_body.refresh()
 
-            gate_btn.on_click(toggle_gate)
+                    kit.line_button("保存标签", on_click=save_meta)
 
-            if r.ai_draft:
-                fill = kit.line_button("填入草稿")
-
-                def use_draft(box=ans) -> None:
-                    box.value = r.ai_draft
-
-                fill.on_click(use_draft)
-                ui.html('<div class="note">草稿只是起点，改完才算你的答复。</div>')
-
-            async def approve(rid: int = r.id, student: str = r.student, box=ans, nb=note_box) -> None:
-                if not GATE.get(rid):
-                    kit.notify("先点「我已核对这条答复」再入库", type="warning")
-                    return
-                body = (box.value or "").strip()
-                if not body:
-                    kit.notify("答复不能为空，写一句再通过", type="warning")
-                    return
-                await asyncio.to_thread(qa_store.review, rid, "已通过", body, nb.value or "")
-                GATE.pop(rid, None)
-                try:
-                    note = (nb.value or "").strip()
-                    notify_store.add(
-                        "学生", student, "accepted",
-                        f"老师答复了你的问题 #{rid}",
-                        body[:100] + (f"｜建议：{note}" if note else ""),
-                        target_sec="#sec-qa", target_id=rid,
+                if r.ai_draft:
+                    ui.html(
+                        '<div class="draft"><div class="mono">AI 草稿（仅供参考，可直接改）</div>'
+                        f'<div>{kit.esc(r.ai_draft)}</div></div>'
                     )
-                except Exception:
-                    pass
-                kit.notify(f"#{rid} 已通过，答复已入库", type="positive")
-                refresh()
 
-            async def send_back(rid: int = r.id, student: str = r.student, box=ans, nb=note_box) -> None:
-                await asyncio.to_thread(
-                    qa_store.review, rid, "已退回", (box.value or "").strip(), nb.value or ""
-                )
-                GATE.pop(rid, None)
-                try:
-                    notify_store.add(
-                        "学生", student, "rejected",
-                        f"问题 #{rid} 被退回，改完再交一次",
-                        (nb.value or "").strip()[:100] or "老师觉得还不行——具体看备注。",
-                        target_sec="#sec-qa", target_id=rid,
+                ans = kit.text_area("答复（可直接修改草稿）", value=r.final_answer or "", height=130)
+                note_box = kit.text_input("备注（学生可见，可选）")
+
+                # ── 快捷回复模板：内置公共 + 本人私有；点按钮整段插入，好的答复也能存成模板 ──
+                with ui.dialog() as tpl_save_dlg, ui.card().classes("idcard"):
+                    ui.html('<div class="eyebrow">存为我的快捷模板</div>')
+                    tpl_title = kit.text_input("模板标题（如：参考文献著录格式）")
+                    with ui.element("div").style("display:flex;gap:10px;margin-top:12px"):
+                        kit.line_button("取消", on_click=tpl_save_dlg.close)
+
+                        def tpl_do_save(owner=actor.name, box=ans, tt=tpl_title):
+                            try:
+                                qa_store.add_template(owner, tt.value, (box.value or "").strip())
+                            except ValueError as ex:
+                                kit.notify(str(ex), type="warning")
+                                return
+                            kit.notify("已保存到「我的模板」，刷新面板后生效", type="positive")
+                            tpl_save_dlg.close()
+
+                        kit.line_button("保存", on_click=tpl_do_save, primary=True)
+
+                with ui.dialog() as tpl_mgr_dlg, ui.card().classes("idcard"):
+                    ui.html('<div class="eyebrow">我的快捷模板</div>')
+                    _mine = [t for t in qa_store.list_templates(actor.name) if t["owner"]]
+                    if not _mine:
+                        ui.html('<div class="note">还没有私有模板。写好答复后点「存为我的模板」。</div>')
+                    for t in _mine:
+                        with ui.element("div").style(
+                            "display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:8px"
+                        ):
+                            ui.html(f'<div class="note">{kit.esc(t["title"])}</div>')
+
+                            def tpl_rm(tid=t["id"]):
+                                qa_store.delete_template(tid, actor.name)
+                                tpl_mgr_dlg.close()
+                                tpl_mgr_dlg.open()
+
+                            kit.line_button("删除", on_click=tpl_rm)
+                    kit.line_button("关闭", on_click=tpl_mgr_dlg.close)
+
+                # 模板直接渲染成一排按钮：点一下即插入，不做下拉（q-select 的选值同步不可靠）
+                with ui.element("div").style("display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"):
+                    ui.html('<div class="note" style="flex-basis:100%">快捷模板（点一下整段插入）：</div>')
+                    for t in qa_store.list_templates(actor.name):
+
+                        def tpl_insert(t=t, box=ans):
+                            cur = (box.value or "").rstrip()
+                            box.value = (cur + "\n\n" + t["content"]) if cur else t["content"]
+
+                        ui.button(
+                            ("★ " if not t["owner"] else "") + t["title"][:14],
+                            on_click=tpl_insert,
+                        ).props("outline dense size=sm")
+                    kit.line_button("存为我的模板", on_click=tpl_save_dlg.open)
+                    kit.line_button("管理我的模板", on_click=tpl_mgr_dlg.open)
+
+                with ui.element("div").style("display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap"):
+                    gate_btn = kit.line_button(
+                        "✓ 已核对，可以入库" if GATE.get(r.id) else "我已核对这条答复"
                     )
-                except Exception:
-                    pass
-                kit.notify(f"#{rid} 已退回", type="warning")
-                refresh()
+                    if GATE.get(r.id):
+                        gate_btn.classes(add="gate-on")
+                    ok_btn = kit.line_button("通过并入库", primary=True)
+                    back_btn = kit.line_button("退回重问")
+                    hint = ui.html(
+                        "" if GATE.get(r.id) else '<div class="note">入库前先点「我已核对这条答复」。</div>'
+                    )
 
-            ok_btn.on_click(approve)
-            back_btn.on_click(send_back)
+                def toggle_gate(rid: int = r.id, btn=gate_btn, tip=hint) -> None:
+                    GATE[rid] = not GATE.get(rid)
+                    btn.text = "✓ 已核对，可以入库" if GATE[rid] else "我已核对这条答复"
+                    if GATE[rid]:
+                        btn.classes(add="gate-on")
+                        tip.set_content("")
+                    else:
+                        btn.classes(remove="gate-on")
+                        tip.set_content('<div class="note">入库前先点「我已核对这条答复」。</div>')
 
+                gate_btn.on_click(toggle_gate)
+
+                if r.ai_draft:
+                    fill = kit.line_button("填入草稿")
+
+                    def use_draft(box=ans) -> None:
+                        box.value = r.ai_draft
+
+                    fill.on_click(use_draft)
+                    ui.html('<div class="note">草稿只是起点，改完才算你的答复。</div>')
+
+                async def approve(rid: int = r.id, student: str = r.student, box=ans, nb=note_box) -> None:
+                    if not GATE.get(rid):
+                        kit.notify("先点「我已核对这条答复」再入库", type="warning")
+                        return
+                    body = (box.value or "").strip()
+                    if not body:
+                        kit.notify("答复不能为空，写一句再通过", type="warning")
+                        return
+                    await asyncio.to_thread(qa_store.review, rid, "已通过", body, nb.value or "")
+                    GATE.pop(rid, None)
+                    try:
+                        note = (nb.value or "").strip()
+                        notify_store.add(
+                            "学生", student, "accepted",
+                            f"老师答复了你的问题 #{rid}",
+                            body[:100] + (f"｜建议：{note}" if note else ""),
+                            target_sec="#sec-qa", target_id=rid,
+                        )
+                    except Exception:
+                        pass
+                    kit.notify(f"#{rid} 已通过，答复已入库", type="positive")
+                    refresh()
+
+                async def send_back(rid: int = r.id, student: str = r.student, box=ans, nb=note_box) -> None:
+                    await asyncio.to_thread(
+                        qa_store.review, rid, "已退回", (box.value or "").strip(), nb.value or ""
+                    )
+                    GATE.pop(rid, None)
+                    try:
+                        notify_store.add(
+                            "学生", student, "rejected",
+                            f"问题 #{rid} 被退回，改完再交一次",
+                            (nb.value or "").strip()[:100] or "老师觉得还不行——具体看备注。",
+                            target_sec="#sec-qa", target_id=rid,
+                        )
+                    except Exception:
+                        pass
+                    kit.notify(f"#{rid} 已退回", type="warning")
+                    refresh()
+
+                ok_btn.on_click(approve)
+                back_btn.on_click(send_back)
+
+
+    todo_body()
 
 def _students(actor, records) -> None:
     rows = identity.my_students(actor.name, records)

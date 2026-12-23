@@ -90,12 +90,16 @@ MIGRATE_COLUMNS = (
     # source：这条问题是学生真问的，还是从公开社区摘来的示例。
     # 空字符串 = 系统内记录；非空 = 外部来源说明，界面必须显示出来。
     ("source", "TEXT NOT NULL DEFAULT ''"),
+    # urgency（#1 批量与标签）：普通 / 紧急 —— 老师排序与筛选的一条轴
+    ("urgency", "TEXT NOT NULL DEFAULT '普通'"),
 )
 
 # 学生进度看板（#8 论文进度看板）：学生可标记论文阶段并设截止日期。
 MIGRATE_STUDENT_COLUMNS = (
     ("progress", "TEXT NOT NULL DEFAULT '未开始'"),
     ("deadline", "TEXT NOT NULL DEFAULT ''"),
+    # grade（#1 批量与标签）：学生年级，如 大四 / 研二
+    ("grade", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -226,6 +230,7 @@ class QARecord:
     assigned_to: str = ""
     thesis_title: str = ""
     source: str = ""
+    urgency: str = "普通"
 
     @property
     def final_answer(self) -> str:
@@ -742,3 +747,65 @@ def weekly_stats(records: list[QARecord], today: str | None = None) -> dict:
         "categories": cats,
         "week_categories": week_cats,
     }
+
+
+# ---------------------------------------------------------------- 标签 / 紧急程度 / 批量回复（#1）
+URGENCIES = ("普通", "紧急")
+
+
+def set_tags(record_id: int, tags: str, db_path: str | Path | None = None) -> str:
+    """老师给一条答疑打标签：逗号分隔，去空去重后存「a,b」格式。返回规范化后的值。"""
+    parts = [t.strip() for t in (tags or "").replace("，", ",").split(",")]
+    clean: list[str] = []
+    for t in parts:
+        if t and t not in clean:
+            clean.append(t)
+    value = ",".join(clean)
+    with session(db_path) as conn:
+        conn.execute("UPDATE qa SET tags = ? WHERE id = ?", (value, record_id))
+    return value
+
+
+def set_urgency(record_id: int, urgency: str, db_path: str | Path | None = None) -> None:
+    if urgency not in URGENCIES:
+        raise ValueError(f"未知紧急程度：{urgency}")
+    with session(db_path) as conn:
+        conn.execute("UPDATE qa SET urgency = ? WHERE id = ?", (urgency, record_id))
+
+
+def batch_review(
+    record_ids: list[int],
+    answer: str,
+    note: str = "",
+    db_path: str | Path | None = None,
+) -> int:
+    """批量通过多条相似问题（共用一段答复）。语义上等价于逐条 review(..., '已通过')。
+
+    空 ids / 空答复都拒绝 —— 批量是效率工具，不是放宽口径的借口。
+    """
+    body = (answer or "").strip()
+    if not body:
+        raise ValueError("批量答复不能为空")
+    ids = sorted({int(i) for i in record_ids})
+    if not ids:
+        raise ValueError("没有选中任何问题")
+    with session(db_path) as conn:
+        for rid in ids:
+            conn.execute(
+                "UPDATE qa SET status = '已通过', answer = ?, reviewer_note = ?, reviewed_at = ? WHERE id = ?",
+                (body, note, _now(), rid),
+            )
+    return len(ids)
+
+
+def set_grade(name: str, grade: str, db_path: str | Path | None = None) -> None:
+    """学生年级（大四 / 研二…）。学生档案行不存在时自动补行。"""
+    with session(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE students SET grade = ? WHERE name = ?", (grade.strip(), name.strip())
+        )
+        if cur.rowcount == 0:
+            conn.execute(
+                "INSERT INTO students (name, grade, created_at) VALUES (?, ?, ?)",
+                (name.strip(), grade.strip(), _now()),
+            )

@@ -253,10 +253,10 @@ SOURCE_NOTE = "公开社区记录，已脱敏"
 # ── 学生档案：论文题目 + 指导老师。导师反馈第一条要求的字段。
 #    没有它，老师端看不到题目，预演台在学生只问过格式问题时也无题可出。
 SEED_STUDENTS = [
-    ("陈同学", "智能温室监控系统感知层设计与数据预处理", "张老师", "物联网工程"),
-    ("李同学", "基于 Spring Boot 的图书管理系统设计与实现", "刘老师", "软件工程"),
-    ("王同学", "多模型融合的短期电力负荷预测方法对比研究", "张老师", "电气工程"),
-    ("赵同学", "大学生在线学习投入度影响因素研究", "刘老师", "教育学"),
+    ("陈同学", "智能温室监控系统感知层设计与数据预处理", "张老师", "物联网工程", "大四"),
+    ("李同学", "基于 Spring Boot 的图书管理系统设计与实现", "刘老师", "软件工程", "大四"),
+    ("王同学", "多模型融合的短期电力负荷预测方法对比研究", "张老师", "电气工程", "研二"),
+    ("赵同学", "大学生在线学习投入度影响因素研究", "刘老师", "教育学", "研三"),
 ]
 
 SEED_TEACHERS = [("张老师", "副教授"), ("刘老师", "讲师")]
@@ -299,8 +299,9 @@ def load_seed(db_path=None) -> int:
     advisor_of = {row[0]: row[2] for row in SEED_STUDENTS}
     thesis_of = {row[0]: row[1] for row in SEED_STUDENTS}
 
-    for name, title, advisor, major in SEED_STUDENTS:
+    for name, title, advisor, major, grade in SEED_STUDENTS:
         qa_store.upsert_student(name, title, advisor, major, db_path=db_path)
+        qa_store.set_grade(name, grade, db_path=db_path)
     for name, title in SEED_TEACHERS:
         qa_store.upsert_teacher(name, title, db_path=db_path)
 
