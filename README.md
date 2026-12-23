@@ -6,7 +6,7 @@
 
 - **当前实现**：`nicegui-lab/`（NiceGUI 4 · Python 3.10+ · SQLite，单页应用）
 - **业务内核**：`core/`（纯 Python，无界面依赖，可独立测试）
-- **历史版本**：`_archive_streamlit/`（v1.x Streamlit 版，仅作过程材料保留，不再运行）
+- **演进历史**：v1.x Streamlit 版完整保留在 Git 提交历史中，当前仓库只保留 NiceGUI 正式实现
 
 > 完整设计说明见 **[docs/技术文档.md](docs/技术文档.md)**（PDF：`docs/技术文档.pdf`）。
 
@@ -104,7 +104,7 @@ python app.py
 | 9 | 学生端 → 预演台 | 生成题单 → 作答第 1 题 → 提交 | 只报要点覆盖（如 1/3、3/3）不打分；逐题轨迹；可点「让 AI 评委追问」 |
 | 10 | 「05 设置」 | 数据来源与清空 / 环境自检 | 示例数据一键清空（需确认）；密钥四态诊断与连通性测试 |
 
-> 想看视频演示的逐镜操作与预演台标准答案，见 `docs/分镜表.pdf` 与桌面《演示问题与回答.txt》。
+> 想看视频演示的逐镜操作与预演台标准答案，见《视频演示分镜表.docx》与《演示问题与回答.txt》（均由 `scripts/` 下脚本生成 / 随提交提供）。
 
 ---
 
@@ -153,12 +153,11 @@ scripts/                    运维与材料脚本（不参与运行）
   make_storyboard_docx.py   《视频演示分镜表》生成器
   prompt_demo.py            Prompt 约束对比演示
 
-docs/                       技术文档 / AI 协作说明 / 分镜表 / 部署说明
+docs/                       技术文档（md + pdf）/ AI 协作说明 / 真实提问候选清单
 prompts/                    系统内置 Prompt 归档与约束来历
 tests/                      141 条回归测试
 data/samples/              两份真实样章 + 一份示例格式模板（上传演示用）
 data/*.db                  SQLite 数据文件（不入库；首次启动自动生成）
-_archive_streamlit/        旧版 Streamlit 实现（归档）
 ```
 
 ---
@@ -217,8 +216,8 @@ TB_DATA=./my-data TB_PORT=8602 python nicegui-lab/app.py
 |---|---|
 | 技术文档（Markdown / PDF） | `docs/技术文档.md` / `docs/技术文档.pdf` |
 | AI 协作说明 | `docs/AI协作说明.md` |
-| 视频演示分镜表 | `docs/分镜表.pdf` |
+| 视频演示分镜表 | 桌面 / 工作区《视频演示分镜表.docx》（`scripts/make_storyboard_docx.py` 生成） |
 | 需求分析与功能实现清单 | `scripts/make_requirements_docx.py` 生成的 docx（工作区 `素材-ng/`） |
 | 作品介绍 | `scripts/make_intro_docx_ng.py` 生成的 docx（工作区 `素材-ng/`） |
-| 视频脚本与部署说明 | `docs/视频脚本.md`、`docs/部署说明.md` |
+| 部署与运行 | 本 README 第一节（10 分钟复现）与第七节常见问题 |
 | 系统内置 Prompt | `prompts/`（起草 / 追问 / 约束来历） |
