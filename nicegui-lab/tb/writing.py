@@ -13,6 +13,7 @@ from pathlib import Path
 
 from nicegui import events, ui
 
+from core import qa_store
 from core.checker import run_all, summary
 from core.parser import parse_docx
 
@@ -36,6 +37,9 @@ def render(actor, refresh) -> None:
         "标题承诺。同一份文档永远得到同一份清单，不调模型。</div>"
     )
 
+    if not actor.is_teacher:
+        _progress_card(actor)
+
     with ui.element("div").style("display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px"):
         # on_upload 把 refresh 一起带进去：refreshable 是每个客户端一份，
         # 存到模块级变量里会让 A 的上传去刷 B 的页面。
@@ -45,6 +49,44 @@ def render(actor, refresh) -> None:
         ui.html('<span class="mono" style="color:#6B6B6B">上传后立即按四类规则检查，不调模型</span>')
 
     _result(refresh)
+
+
+def _progress_card(actor) -> None:
+    """#8 论文进度看板：学生标记阶段（初稿/修改中/待定稿）+ 截止日期 + 倒计时提醒。"""
+
+    @ui.refreshable
+    def card() -> None:
+        info = qa_store.get_progress(actor.name)
+        alert = qa_store.progress_alert(info["deadline"])
+        cls = {"ok": "ok-line", "warn": "warn-line", "bad": "warn-line", "none": "note"}[alert["tone"]]
+        with ui.element("div").classes("card").style("margin-top:14px"):
+            with ui.element("div").classes("inner"):
+                ui.html('<div class="eyebrow">论文进度 ／ PROGRESS</div>')
+                with ui.element("div").style(
+                    "display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px"
+                ):
+                    st_sel = kit.select(
+                        "当前阶段", list(qa_store.PROGRESS_STAGES),
+                        value=info["progress"], width="150px",
+                    )
+                    dl_box = ui.input("截止日期", value=info["deadline"]).props(
+                        "type=date outlined dense"
+                    ).style("width:180px")
+                    ui.html(f'<span class="{cls}">{kit.esc(alert["text"])}</span>')
+
+                    def save() -> None:
+                        try:
+                            qa_store.set_progress(actor.name, st_sel.value or "未开始", dl_box.value or "")
+                        except ValueError as ex:
+                            kit.notify(str(ex), type="warning")
+                            return
+                        kit.notify("进度已保存", type="positive")
+                        card.refresh()
+
+                    kit.line_button("保存进度", on_click=save, primary=True)
+                    ui.html('<span class="note" style="margin:0">老师端按阶段和截止日期看谁该催。</span>')
+
+    card()
 
 
 async def _on_upload(e: events.UploadEventArguments, refresh) -> None:

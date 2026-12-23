@@ -92,12 +92,22 @@ MIGRATE_COLUMNS = (
     ("source", "TEXT NOT NULL DEFAULT ''"),
 )
 
+# 学生进度看板（#8 论文进度看板）：学生可标记论文阶段并设截止日期。
+MIGRATE_STUDENT_COLUMNS = (
+    ("progress", "TEXT NOT NULL DEFAULT '未开始'"),
+    ("deadline", "TEXT NOT NULL DEFAULT ''"),
+)
+
 
 def _migrate(conn: sqlite3.Connection) -> None:
     have = {row["name"] for row in conn.execute("PRAGMA table_info(qa)")}
     for name, ddl in MIGRATE_COLUMNS:
         if name not in have:
             conn.execute(f"ALTER TABLE qa ADD COLUMN {name} {ddl}")
+    have_s = {row["name"] for row in conn.execute("PRAGMA table_info(students)")}
+    for name, ddl in MIGRATE_STUDENT_COLUMNS:
+        if name not in have_s:
+            conn.execute(f"ALTER TABLE students ADD COLUMN {name} {ddl}")
     _seed_builtin_templates(conn)
     _seed_builtin_faq(conn)
 
@@ -636,3 +646,68 @@ def search_faq(
             hits.append((score, row))
     hits.sort(key=lambda x: -x[0])
     return hits[:limit]
+
+
+# ---------------------------------------------------------------- 论文进度看板
+PROGRESS_STAGES = ("未开始", "初稿", "修改中", "待定稿")
+
+
+def set_progress(
+    student: str,
+    status: str,
+    deadline: str = "",
+    db_path: str | Path | None = None,
+) -> None:
+    """学生标记论文阶段 + 设截止日期（YYYY-MM-DD，空串 = 未设置）。
+
+    学生档案行不存在时（先动进度后建档）也自动补一行，
+    不要求先 upsert_student —— 但不会动已有档案里的题目/导师字段。
+    """
+    if status not in PROGRESS_STAGES:
+        raise ValueError(f"未知阶段：{status}")
+    deadline = (deadline or "").strip()
+    if deadline:
+        from datetime import date
+
+        try:
+            date.fromisoformat(deadline)
+        except ValueError as exc:
+            raise ValueError(f"截止日期须为 YYYY-MM-DD：{deadline}") from exc
+    with session(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE students SET progress = ?, deadline = ? WHERE name = ?",
+            (status, deadline, student.strip()),
+        )
+        if cur.rowcount == 0:
+            conn.execute(
+                "INSERT INTO students (name, progress, deadline, created_at) VALUES (?, ?, ?, ?)",
+                (student.strip(), status, deadline, _now()),
+            )
+
+
+def get_progress(student: str, db_path: str | Path | None = None) -> dict:
+    info = get_student(student, db_path)
+    return {
+        "progress": info.get("progress") or "未开始",
+        "deadline": info.get("deadline") or "",
+    }
+
+
+def progress_alert(deadline: str, today: str | None = None) -> dict:
+    """截止日期倒计时（纯函数，不碰库）：tone = ok / warn(≤7 天) / bad(逾期或今天) / none。
+
+    today 可传入 YYYY-MM-DD 便于测试；不传取系统今天。
+    """
+    if not deadline:
+        return {"tone": "none", "days": None, "text": "还没有设截止日期"}
+    from datetime import date
+
+    base = date.fromisoformat(today) if today else date.today()
+    days = (date.fromisoformat(deadline) - base).days
+    if days < 0:
+        return {"tone": "bad", "days": days, "text": f"已逾期 {-days} 天"}
+    if days == 0:
+        return {"tone": "bad", "days": 0, "text": "今天截止"}
+    if days <= 7:
+        return {"tone": "warn", "days": days, "text": f"距截止还有 {days} 天（一周内）"}
+    return {"tone": "ok", "days": days, "text": f"距截止还有 {days} 天"}
