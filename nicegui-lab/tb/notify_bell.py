@@ -20,13 +20,17 @@ from core import identity
 
 from . import kit, notify_store, state
 
-_FLAG = {"open": False}
 _KIND = {
     "advice": "老师建议",
     "accepted": "已入库",
     "rejected": "已退回",
     "new_question": "新提问",
 }
+
+
+def _rows_sig(actor, rows) -> tuple:
+    """列表内容指纹：身份 + 每条 (id, 已读与否)。tick 只在指纹变化时重建 DOM。"""
+    return (actor.role, actor.name, tuple((r["id"], r["read"]) for r in rows))
 
 
 def _actor():
@@ -73,6 +77,11 @@ def render() -> None:
     actor = _actor()
     count = notify_store.unread(actor.role, actor.name)
 
+    # 每个页面（客户端）各自一份开合状态与上次渲染指纹 —— 不再用模块级 _FLAG，
+    # 否则两个标签页会互相开关面板。
+    opened = {"v": False}
+    last_sig = {"v": None}
+
     with ui.element("div").classes("bell-wrap"):
         btn = ui.element("div").classes("bell-btn")
         btn.on("click", lambda: toggle())
@@ -96,25 +105,31 @@ def render() -> None:
             badge = ui.html(_badge_html(count))
 
         panel = ui.element("div").classes("bell-panel")
-        panel.style("display:none" if not _FLAG["open"] else "display:block")
+        panel.style("display:none")
 
     def tick() -> None:
-        """3 秒轮询：换身份自动换收件箱；面板开着就同步列表。"""
+        """3 秒轮询：换身份自动换收件箱；面板开着且内容真的变了才重建。
+
+        原来是「开着就无条件 fill_panel」——每 3 秒 clear 重建一次，
+        scrollTop 被重置、高度瞬间塌陷，看着就是面板不断往上跳。"""
         a = _actor()
         n = notify_store.unread(a.role, a.name)
         badge.set_content(_badge_html(n))
         set_cursor_label(n)
-        if _FLAG["open"]:
-            fill_panel()
+        if opened["v"]:
+            rows = notify_store.list_for(a.role, a.name)
+            if _rows_sig(a, rows) != last_sig["v"]:
+                fill_panel(rows)
 
     def toggle() -> None:
-        _FLAG["open"] = not _FLAG["open"]
-        panel.style("display:block" if _FLAG["open"] else "display:none")
-        if _FLAG["open"]:
+        opened["v"] = not opened["v"]
+        panel.style("display:block" if opened["v"] else "display:none")
+        if opened["v"]:
+            last_sig["v"] = None      # 打开时必画一次
             fill_panel()
 
     def close() -> None:
-        _FLAG["open"] = False
+        opened["v"] = False
         panel.style("display:none")
 
     def on_swipe(e: dict) -> None:
@@ -135,14 +150,20 @@ def render() -> None:
             return
         a = _actor()
         badge.set_content(_badge_html(notify_store.unread(a.role, a.name)))
-        if _FLAG["open"]:
+        if opened["v"]:
             ui.timer(0.25, fill_panel, once=True)
 
     panel.on("tb-swipe", on_swipe, js_handler="(e) => emit(e.detail)")
 
-    def fill_panel() -> None:
+    def fill_panel(rows=None) -> None:
         a = _actor()
-        rows = notify_store.list_for(a.role, a.name)
+        if rows is None:
+            rows = notify_store.list_for(a.role, a.name)
+        last_sig["v"] = _rows_sig(a, rows)
+        # 重建会重置滚动位置：先让前端把 scrollTop 记到 window 上，重建后再贴回。
+        ui.run_javascript(
+            "window.__bellScroll = (document.querySelector('.bell-panel') || {}).scrollTop || 0;"
+        )
         panel.clear()
         with panel:
             who = "老师收件箱" if a.is_teacher else "学生收件箱"
@@ -189,6 +210,12 @@ def render() -> None:
 
                 ui.html('<div style="height:10px"></div>')
                 kit.line_button("全部已读", on_click=mark_all)
+
+        # 重建完成后把滚动位置贴回去（下一帧，等 DOM 补丁落地）。
+        ui.run_javascript(
+            "requestAnimationFrame(() => { const p = document.querySelector('.bell-panel');"
+            " if (p && window.__bellScroll) { p.scrollTop = window.__bellScroll; } });"
+        )
 
     # 轮询：3 秒一次。带 async 上下文的页面级 timer，客户端断开自动停。
     ui.timer(3.0, tick)

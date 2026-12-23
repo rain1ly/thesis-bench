@@ -146,13 +146,18 @@
     // 行高跟随内容：MutationObserver 在空壳刚插入时就会触发挂载，
     // 那一刻 offsetHeight 还是 0（服务端的行内容晚一拍才到），
     // 所以不能用「挂载时量一次」——用 ResizeObserver 盯着行面，内容到了自动补高。
-    var ro = new ResizeObserver(function () {
+    var lastH = -1;
+    var syncH = function () {
       if (phase === 'collapsing') return;      // 折叠中不许回弹
       var h = row.offsetHeight;
-      if (h > 0) host.style.height = h + 'px';
-    });
+      if (h > 0 && h !== lastH) {
+        lastH = h;
+        host.style.height = h + 'px';
+      }
+    };
+    var ro = new ResizeObserver(syncH);
     ro.observe(row);
-    if (row.offsetHeight > 0) host.style.height = row.offsetHeight + 'px';
+    syncH();
 
     function exposed() { return -x; }
     function commitPoint() { return Math.max(COMMIT_AT * w, D + A / 2); }
@@ -222,6 +227,8 @@
       function fold() {
         phase = 'collapsing';
         host.classList.add('is-collapsing');
+        if (lastH > 0) host.style.height = lastH + 'px';   // 先钉住当前高度
+        void host.offsetHeight;                            // 强制回流，让过渡从定值起步
         host.style.height = '0px';
         host.style.opacity = '0';
         foldTimer = setTimeout(function () {

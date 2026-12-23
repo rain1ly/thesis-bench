@@ -1449,6 +1449,12 @@ body { background: transparent !important; }
 .sw {
   position: relative;
   overflow: hidden;
+}
+/* 折叠动画只给删除用（is-collapsing）；常态不许过渡 height ——
+   ResizeObserver 按行高回写 host.height，若 height 有过渡，行面（100%）
+   会跟着过渡中的 host 一起变，量到的是中间值又被写回去 → 高度像棘轮一样
+   一步步往下缩（消息面板「不断往上跳」的第二层原因）。 */
+.sw.is-collapsing {
   transition: height 200ms cubic-bezier(.23,1,.32,1), opacity 200ms cubic-bezier(.23,1,.32,1);
 }
 .sw + .sw { border-top: 1px dotted var(--line-soft); }
@@ -1480,7 +1486,7 @@ body { background: transparent !important; }
 .sw-primary { position: absolute; top: 0; left: 0; }
 .sw-surface {
   position: relative; z-index: 1;
-  height: 100%;
+  /* 高度跟内容走（原为 height:100%，与 host.height 互写成环：见 .sw 注释） */
   background: var(--surface);
   touch-action: pan-y;
   cursor: grab;
