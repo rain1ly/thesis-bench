@@ -299,14 +299,120 @@ def check_title_promise(profile: DocProfile) -> list[Issue]:
     return issues
 
 
+# ---------------------------------------------------------------- 5 格式规范（#3）
+def check_format(profile: DocProfile, rules: dict | None = None) -> list[Issue]:
+    """按「当前启用的本校格式规范」比对版式（字体/字号/行距/页边距/标题）。
+
+    规则里没写的项（None/缺省）不检查；文档里读不到的项也跳过 ——
+    宁可漏报，不可拿模板默认值冤枉学生。严重度统一「提示」：格式是规范问题，
+    不是结构硬伤，和四类确定性检查的「严重」分开。
+    """
+    if not rules:
+        return []
+    from core.format_rules import fmt_pt
+
+    fs = profile.format_stats or {}
+    issues: list[Issue] = []
+
+    rule_font = (rules.get("body_font") or "").strip()
+    got_font = (fs.get("body_font") or "").strip()
+    if rule_font and got_font and got_font != rule_font:
+        dist = dict(fs.get("body_font_dist") or [])
+        total = sum(dist.values()) or fs.get("body_chars") or 0
+        pct = round(dist.get(got_font, 0) / total * 100) if total else 0
+        issues.append(
+            Issue(
+                category="格式", severity="提示", location="正文",
+                message=f"正文字体以「{got_font}」为主，规范要求「{rule_font}」",
+                evidence=f"正文约 {pct}% 的字为「{got_font}」；请对照本校模板统一字体",
+            )
+        )
+
+    rule_pt = rules.get("body_size_pt")
+    got_pt = fs.get("body_size_pt")
+    if rule_pt is not None and got_pt is not None and abs(float(got_pt) - float(rule_pt)) > 0.25:
+        dist = dict(fs.get("body_size_dist") or [])
+        total = sum(dist.values()) or 0
+        pct = round(dist.get(f"{float(got_pt):g}", 0) / total * 100) if total else 0
+        issues.append(
+            Issue(
+                category="格式", severity="提示", location="正文",
+                message=f"正文字号为 {fmt_pt(got_pt)}，规范要求 {fmt_pt(rule_pt)}",
+                evidence=f"正文约 {pct}% 的字是 {float(got_pt):g}pt；请统一字号",
+            )
+        )
+
+    rule_ls = rules.get("line_spacing")
+    got_ls = fs.get("line_spacing")
+    if rule_ls is not None and got_ls is not None and abs(float(got_ls) - float(rule_ls)) > 0.06:
+        issues.append(
+            Issue(
+                category="格式", severity="提示", location="正文",
+                message=f"正文行距为 {float(got_ls):g} 倍，规范要求 {float(rule_ls):g} 倍",
+                evidence="段落行距按全文出现最多的设置比对",
+            )
+        )
+
+    rule_margins = rules.get("margins") or {}
+    got_margins = fs.get("margins") or {}
+    if rule_margins and got_margins:
+        from core.format_rules import MARGIN_LABELS, MARGIN_SIDES
+
+        bad = []
+        for side in MARGIN_SIDES:
+            if side in rule_margins and side in got_margins:
+                if abs(float(got_margins[side]) - float(rule_margins[side])) > 0.12:
+                    bad.append(
+                        f"{MARGIN_LABELS[side]} {float(got_margins[side]):g}cm（规范 {float(rule_margins[side]):g}cm）"
+                    )
+        if bad:
+            issues.append(
+                Issue(
+                    category="格式", severity="提示", location="页面",
+                    message=f"页边距与规范不符：{'、'.join(bad)}",
+                    evidence="按 Word 页面设置比对，误差 0.12cm 内不报",
+                )
+            )
+
+    rule_hf = (rules.get("heading_font") or "").strip()
+    got_hf = (fs.get("heading_font") or "").strip()
+    if rule_hf and got_hf and got_hf != rule_hf:
+        issues.append(
+            Issue(
+                category="格式", severity="提示", location="标题",
+                message=f"标题字体以「{got_hf}」为主，规范要求「{rule_hf}」",
+                evidence="按「第X章」类标题与标题样式段落统计",
+            )
+        )
+
+    rule_hs = rules.get("heading_size_pt")
+    got_hs = fs.get("heading_size_pt")
+    if rule_hs is not None and got_hs is not None and abs(float(got_hs) - float(rule_hs)) > 0.25:
+        issues.append(
+            Issue(
+                category="格式", severity="提示", location="标题",
+                message=f"标题字号为 {fmt_pt(got_hs)}，规范要求 {fmt_pt(rule_hs)}",
+                evidence="按「第X章」类标题与标题样式段落统计",
+            )
+        )
+
+    return issues
+
+
 # ---------------------------------------------------------------- 汇总
-def run_all(profile: DocProfile) -> list[Issue]:
-    """跑完所有规则，按「严重优先」排序返回。"""
+def run_all(profile: DocProfile, rules: dict | None = None) -> list[Issue]:
+    """跑完所有规则，按「严重优先」排序返回。
+
+    rules 传当前启用的本校格式规范时，追加格式项检查（#3）；不传则只跑
+    原有四类确定性检查，行为与以前完全一致。
+    """
     issues: list[Issue] = []
     issues += check_citation_coverage(profile)
     issues += check_floating_refs(profile)
     issues += check_structure(profile)
     issues += check_title_promise(profile)
+    if rules:
+        issues += check_format(profile, rules)
     return sorted(issues, key=lambda x: x.sort_key())
 
 

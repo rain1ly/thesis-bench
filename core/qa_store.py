@@ -99,6 +99,16 @@ CREATE TABLE IF NOT EXISTS thesis_versions (
     issues_json   TEXT NOT NULL DEFAULT '[]',
     created_at    TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS format_rules (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner      TEXT NOT NULL DEFAULT '',
+    school     TEXT NOT NULL DEFAULT '',
+    name       TEXT NOT NULL DEFAULT '',
+    rules_json TEXT NOT NULL DEFAULT '{}',
+    source     TEXT NOT NULL DEFAULT '',
+    is_active  INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT ''
+);
 """
 
 # 老库补列：加用户体系之前建的 qa 表没有这四列，直接 ALTER 会报错，
@@ -136,6 +146,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     _seed_builtin_templates(conn)
     _seed_builtin_faq(conn)
     _seed_office_hours(conn)
+    _seed_format_rules(conn)
 
 
 # 内置常见问题知识库（FAQ）：高频格式/写作问题，学生先自助查询。
@@ -1125,3 +1136,121 @@ def clear_versions(student: str, db_path: str | Path | None = None) -> int:
             "DELETE FROM thesis_versions WHERE student = ?", ((student or "").strip(),)
         )
         return cur.rowcount
+
+
+# ---------------------------------------------------------------- 格式规则自定义（#3）
+# 不同学校/院系格式要求不同：老师上传本校 Word 模板 → 解析成规则集存这里 →
+# 启用哪套，写作台的格式项就按哪套比对（不是一套通用标准套所有人）。
+_SEED_FORMAT_RULES = {
+    "school": "示例学院 · 本科毕业论文",
+    "name": "通用格式规范（演示）",
+    "rules": {
+        "body_font": "宋体",
+        "body_size_pt": 12.0,
+        "line_spacing": 1.5,
+        "heading_font": "黑体",
+        "heading_size_pt": 16.0,
+        "margins": {"top": 2.54, "bottom": 2.54, "left": 3.0, "right": 2.6},
+    },
+}
+
+
+def _seed_format_rules(conn: sqlite3.Connection) -> None:
+    flag = conn.execute("SELECT 1 FROM meta WHERE key = 'format_rules_seeded'").fetchone()
+    if flag:
+        return
+    count = conn.execute("SELECT COUNT(*) AS c FROM format_rules").fetchone()["c"]
+    if count == 0:
+        conn.execute(
+            "INSERT INTO format_rules (owner, school, name, rules_json, source, is_active, created_at)"
+            " VALUES ('', ?, ?, ?, '演示种子', 1, ?)",
+            (
+                _SEED_FORMAT_RULES["school"],
+                _SEED_FORMAT_RULES["name"],
+                json.dumps(_SEED_FORMAT_RULES["rules"], ensure_ascii=False),
+                _now(),
+            ),
+        )
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('format_rules_seeded', '1')")
+
+
+def _rule_row(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    try:
+        d["rules"] = json.loads(d.pop("rules_json") or "{}")
+    except (ValueError, TypeError):
+        d["rules"] = {}
+    d["is_active"] = bool(d["is_active"])
+    return d
+
+
+def save_format_rules(
+    owner: str,
+    school: str,
+    name: str,
+    rules: dict,
+    source: str = "",
+    activate: bool = True,
+    db_path: str | Path | None = None,
+) -> int:
+    """保存一套格式规范（校验交给 core.format_rules.normalize_rules）。"""
+    from core.format_rules import normalize_rules
+
+    clean = normalize_rules(rules)
+    if not clean:
+        raise ValueError("规则为空：至少填一项字体、字号、行距或页边距")
+    title = (name or "").strip()
+    if not title:
+        raise ValueError("规范名称不能为空")
+    with session(db_path) as conn:
+        if activate:
+            conn.execute("UPDATE format_rules SET is_active = 0")
+        cur = conn.execute(
+            "INSERT INTO format_rules (owner, school, name, rules_json, source, is_active, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                (owner or "").strip(), (school or "").strip(), title,
+                json.dumps(clean, ensure_ascii=False), (source or "").strip(),
+                1 if activate else 0, _now(),
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def list_format_rules(db_path: str | Path | None = None) -> list[dict]:
+    """全部格式规范，启用中的排最前。"""
+    with session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM format_rules ORDER BY is_active DESC, id DESC"
+        ).fetchall()
+    return [_rule_row(r) for r in rows]
+
+
+def get_active_format_rules(db_path: str | Path | None = None) -> dict | None:
+    """当前启用的那套格式规范；没有则 None（= 只跑四类确定性检查）。"""
+    with session(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM format_rules WHERE is_active = 1 ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    return _rule_row(row) if row else None
+
+
+def activate_format_rules(rule_id: int, db_path: str | Path | None = None) -> bool:
+    """启用指定规范（其余自动停用）。不存在返回 False。"""
+    with session(db_path) as conn:
+        exists = conn.execute("SELECT 1 FROM format_rules WHERE id = ?", (rule_id,)).fetchone()
+        if not exists:
+            return False
+        conn.execute("UPDATE format_rules SET is_active = 0")
+        conn.execute("UPDATE format_rules SET is_active = 1 WHERE id = ?", (rule_id,))
+        return True
+
+
+def delete_format_rules(rule_id: int, owner: str, db_path: str | Path | None = None) -> bool:
+    """删除自己建的规范；内置演示规范（owner=''）谁都不能删。"""
+    with session(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM format_rules WHERE id = ? AND owner = ? AND owner != ''",
+            (rule_id, (owner or "").strip()),
+        )
+        return cur.rowcount > 0

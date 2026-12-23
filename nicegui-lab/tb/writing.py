@@ -15,6 +15,7 @@ from nicegui import events, ui
 
 from core import qa_store
 from core.checker import run_all, summary
+from core.format_rules import parse_template, rules_summary
 from core.parser import parse_docx
 
 from . import kit, state
@@ -53,6 +54,8 @@ def render(actor, refresh) -> None:
     _result(refresh)
     if not actor.is_teacher:
         _versions_panel(actor)
+    else:
+        _rules_panel(actor, refresh)
 
 
 def _progress_card(actor) -> None:
@@ -111,8 +114,11 @@ async def _on_upload(e: events.UploadEventArguments, refresh, student: str = "")
 async def _analyze(raw: bytes, name: str, refresh, student: str = "") -> None:
     # 解析一份 docx 是纯 CPU，但对 30 页文档也有几百毫秒；丢进线程，
     # 免得别人的页面跟着一起顿一下（NiceGUI 只有一个事件循环）。
+    active = qa_store.get_active_format_rules()
+    rules = active["rules"] if active else None
+    rules_name = active["name"] if active else ""
     try:
-        profile, issues = await asyncio.to_thread(_parse_and_check, raw)
+        profile, issues = await asyncio.to_thread(_parse_and_check, raw, rules)
         # parser 拿到的是文件流，filename 会退化成 "<io.BytesIO object at 0x…>"。
         # 界面上要显示真实文件名，所以这里回填。
         profile.filename = name
@@ -134,17 +140,24 @@ async def _analyze(raw: bytes, name: str, refresh, student: str = "") -> None:
             {
                 "name": name, "profile": profile, "issues": issues, "error": "",
                 "student": student, "version_id": version_id,
+                "rules_name": rules_name,
             },
         )
     except Exception as exc:  # noqa: BLE001
-        state.put("writing", {"name": name, "profile": None, "issues": [], "error": f"{type(exc).__name__} — {exc}"})
+        state.put(
+            "writing",
+            {
+                "name": name, "profile": None, "issues": [], "rules_name": rules_name,
+                "error": f"{type(exc).__name__} — {exc}",
+            },
+        )
     kit.notify(f"已检查：{name}", type="positive")
     refresh()
 
 
-def _parse_and_check(raw: bytes):
+def _parse_and_check(raw: bytes, rules: dict | None = None):
     profile = parse_docx(io.BytesIO(raw))
-    return profile, run_all(profile)
+    return profile, run_all(profile, rules)
 
 
 def _result(refresh) -> None:
@@ -247,9 +260,14 @@ def _result(refresh) -> None:
                 """,
             )
 
+    rule_note = (
+        f"　|　格式项依据：{kit.esc(data.get('rules_name') or '')}"
+        if data.get("rules_name")
+        else "　|　格式项：未启用规范（仅四类结构检查）"
+    )
     ui.html(
         f'<div class="note" style="margin-top:10px">文件：{kit.esc(profile.filename)}　|　'
-        "检查项：文献引用、图表悬空、章节结构、标题承诺</div>"
+        f"检查项：文献引用、图表悬空、章节结构、标题承诺{rule_note}</div>"
     )
 
 
@@ -339,3 +357,121 @@ def _versions_panel(actor) -> None:
                     f'<div class="note" style="margin-top:6px">仍存在 {len(d["unchanged"])} 条：</div>'
                     + _issue_rows_html(d["unchanged"])
                 )
+
+
+async def _on_template_upload(e, refresh, owner: str) -> None:
+    """老师上传本校 Word 模板 → 解析成格式规则，先预览再保存。"""
+    try:
+        raw = await e.file.read()
+        rules = await asyncio.to_thread(parse_template, raw)
+        state.put(
+            "format_tpl_preview",
+            {"filename": e.file.name or "模板.docx", "rules": rules, "owner": owner},
+        )
+        kit.notify(f"已从模板读出 {len(rules_summary(rules))} 项格式规则，确认后保存", type="positive")
+    except Exception as exc:  # noqa: BLE001
+        state.put("format_tpl_preview", {"filename": e.file.name or "模板.docx", "error": str(exc)})
+        kit.notify(f"模板解析失败：{exc}", type="warning")
+    refresh()
+
+
+def _rule_rows_html(rules: dict) -> str:
+    return "".join(
+        f'<span class="mono" style="display:inline-block;margin:2px 16px 2px 0">'
+        f'{kit.esc(k)}：{kit.esc(v)}</span>'
+        for k, v in rules_summary(rules)
+    )
+
+
+def _rules_panel(actor, refresh) -> None:
+    """#3 格式规则自定义（老师端）：上传本校 Word 模板 → 生成规范 → 启用哪套按哪套检查。"""
+    active = qa_store.get_active_format_rules()
+    rules_list = qa_store.list_format_rules()
+
+    ui.html('<div class="eyebrow" style="margin:16px 0 4px">格式规则 ／ FORMAT RULES</div>')
+    if active:
+        ui.html(
+            f'<div class="ok-line">当前启用的格式规范：{kit.esc(active["name"])}'
+            f'（{kit.esc(active["school"] or "未填学校")}）—— 上传论文时格式项按这套比对。</div>'
+        )
+    else:
+        ui.html('<div class="warn-line">还没有启用任何格式规范 —— 格式项不检查，只跑四类结构检查。</div>')
+
+    with ui.element("div").style("display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px"):
+        ui.upload(
+            on_upload=lambda e: _on_template_upload(e, refresh, actor.name),
+            auto_upload=True,
+        ).props('accept=.docx flat bordered label="上传本校 Word 模板"')
+        ui.html('<span class="note">从模板的正文与页面设置里读出规则；读不到的项留空不检查。</span>')
+
+    prev = state.get("format_tpl_preview")
+    if prev and prev.get("rules"):
+        info = prev["rules"]
+        with ui.element("div").classes("card").style("margin-top:10px"):
+            with ui.element("div").classes("inner"):
+                ui.html(
+                    f'<div class="eyebrow">从模板读出的规则 ／ {kit.esc(prev.get("filename", ""))}</div>'
+                    f'<div style="margin-top:6px;line-height:1.9">{_rule_rows_html(info)}</div>'
+                )
+                with ui.element("div").style(
+                    "display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px"
+                ):
+                    school_in = kit.text_input(
+                        "学校 / 院系", value="", width="220px", placeholder="如：XX大学 · 计算机学院"
+                    )
+                    name_in = kit.text_input(
+                        "规范名称",
+                        value=(prev.get("filename") or "").rsplit(".", 1)[0],
+                        width="240px",
+                    )
+
+                    def do_save(owner=prev.get("owner", actor.name), r=info, fn=prev.get("filename", "")):
+                        try:
+                            qa_store.save_format_rules(
+                                owner,
+                                school_in.value or "",
+                                name_in.value or "",
+                                r,
+                                source=fn,
+                                activate=True,
+                            )
+                        except ValueError as ex:
+                            kit.notify(str(ex), type="warning")
+                            return
+                        state.drop("format_tpl_preview")
+                        kit.notify("已保存并启用这套格式规范", type="positive")
+                        refresh()
+
+                    kit.line_button("保存并启用", on_click=do_save, primary=True)
+                    kit.line_button("放弃", on_click=lambda: (state.drop("format_tpl_preview"), refresh()))
+    elif prev and prev.get("error"):
+        ui.html(f'<div class="warn-line" style="margin-top:10px">模板解析失败：{kit.esc(prev["error"])}</div>')
+
+    if rules_list:
+        ui.html('<div class="eyebrow" style="margin:12px 0 4px">已保存的规范</div>')
+        for item in rules_list:
+            flag = "● 启用中" if item["is_active"] else "未启用"
+            head = (
+                f'{flag}　{item["name"]}　·　{item["school"] or "未填学校"}　·　'
+                f'{len(rules_summary(item["rules"]))} 项'
+            )
+            with ui.expansion(head).classes("rec-x"):
+                ui.html(f'<div style="line-height:1.9">{_rule_rows_html(item["rules"])}</div>')
+                kit.meta_line([f"来源：{item['source'] or '手动'}", item["created_at"]])
+                with ui.element("div").style("display:flex;gap:10px;margin-top:8px"):
+                    if not item["is_active"]:
+
+                        def act(rid=item["id"]):
+                            qa_store.activate_format_rules(rid)
+                            kit.notify("已启用该格式规范", type="positive")
+                            refresh()
+
+                        kit.line_button("启用这套", on_click=act, primary=True)
+                    if item["owner"]:
+
+                        def rm(rid=item["id"], owner=item["owner"]):
+                            qa_store.delete_format_rules(rid, owner)
+                            kit.notify("已删除规范", type="positive")
+                            refresh()
+
+                        kit.line_button("删除", on_click=rm)

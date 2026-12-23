@@ -47,6 +47,9 @@ class DocProfile:
     sections: list[Section] = field(default_factory=list)
     image_count: int = 0
     table_count: int = 0
+    # 版式统计（#3 格式规则自定义）：正文字体/字号/行距众数、标题字体/字号、页边距，
+    # 以及分布明细用于给「占比」证据。解析器填，检查器按启用的规范比对。
+    format_stats: dict = field(default_factory=dict)
 
     @property
     def texts(self) -> list[str]:
