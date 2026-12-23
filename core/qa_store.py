@@ -69,6 +69,15 @@ CREATE TABLE IF NOT EXISTS reply_templates (
     content    TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS faq (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    question   TEXT NOT NULL,
+    answer     TEXT NOT NULL,
+    category   TEXT NOT NULL DEFAULT '格式规范',
+    origin     TEXT NOT NULL DEFAULT '内置',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
 """
 
 # 老库补列：加用户体系之前建的 qa 表没有这四列，直接 ALTER 会报错，
@@ -90,6 +99,66 @@ def _migrate(conn: sqlite3.Connection) -> None:
         if name not in have:
             conn.execute(f"ALTER TABLE qa ADD COLUMN {name} {ddl}")
     _seed_builtin_templates(conn)
+    _seed_builtin_faq(conn)
+
+
+# 内置常见问题知识库（FAQ）：高频格式/写作问题，学生先自助查询。
+# 按 question 幂等播种 —— 每次启动都跑，已存在就跳过。
+BUILTIN_FAQ: tuple[tuple[str, str, str], ...] = (
+    (
+        "参考文献著录格式怎么排？",
+        "按 GB/T 7714—2015 著录：[1] 作者. 题名[J]. 刊名, 年, 卷(期): 起止页码（期刊）；"
+        "[2] 作者. 书名[M]. 出版地: 出版社, 年: 页码（专著）；[3] 作者. 题名[D]. 城市: 学校, 年（学位论文）。"
+        "正文按出现顺序编号引用，与文末列表一一对应。",
+        "格式规范",
+    ),
+    (
+        "图表编号和题注有什么规范？",
+        "图题放在图下方、表题放在表上方，按「图 1」「表 1」全文连续编号；"
+        "正文必须先引用后出现（如「如图 1 所示」），不得出现未被引用的图表，也不要先给图再在文字里补引用。",
+        "格式规范",
+    ),
+    (
+        "摘要要写什么、写多长？",
+        "摘要 300–500 字，按「目的—方法—结果—结论」四步写；不引用文献、不出现图表编号、"
+        "不写「本文认为」这类主观措辞。关键词 3–5 个，用分号隔开。",
+        "论文写作",
+    ),
+    (
+        "目录页码和正文对不上怎么办？",
+        "先插分节符把封面、摘要、目录、正文分节，再对目录用「更新域」重新生成页码，不要手工敲目录页码。"
+        "正文从第 1 页重新编号即可。",
+        "格式规范",
+    ),
+    (
+        "正文字号、行距和页边距一般怎么设？",
+        "以学院模板为准；无模板时常用：正文小四宋体/1.5 倍行距，页边距上下 2.54cm、左右 3.17cm（Word 默认），"
+        "章节标题黑体加粗。交稿前对照学校模板逐项核一遍。",
+        "格式规范",
+    ),
+    (
+        "口语化表述怎么改？",
+        "把「我觉得」「很多人认为」改成客观陈述并给出依据或引用；用数据/文献替代「很多」「可能」这类模糊词；"
+        "结论逐条对应前文分析，不引入新论据。",
+        "论文写作",
+    ),
+    (
+        "数据来源和样本量要怎么交代？",
+        "写清数据来源、采集时间、采集方式与样本量，说明筛选口径（哪些字段剔除、为什么）；"
+        "问卷 200 份有效、访谈 8 人这类数字要能在附录里对上。",
+        "数据分析",
+    ),
+)
+
+
+def _seed_builtin_faq(conn: sqlite3.Connection) -> None:
+    for question, answer, category in BUILTIN_FAQ:
+        conn.execute(
+            "INSERT INTO faq (question, answer, category, origin, created_by, created_at)"
+            " SELECT ?, ?, ?, '内置', '', ?"
+            " WHERE NOT EXISTS (SELECT 1 FROM faq WHERE origin = '内置' AND question = ?)",
+            (question, answer, category, _now(), question),
+        )
 
 
 # 内置快捷回复模板：owner 为空字符串 = 所有老师可见的公共模板。
@@ -505,3 +574,65 @@ def delete_template(template_id: int, owner: str, db_path: str | Path | None = N
             (template_id, owner),
         )
         return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------- 常见问题知识库（FAQ）
+def add_faq(
+    question: str,
+    answer: str,
+    category: str = "格式规范",
+    origin: str = "沉淀",
+    created_by: str = "",
+    db_path: str | Path | None = None,
+) -> int:
+    question = question.strip()
+    answer = answer.strip()
+    if not question:
+        raise ValueError("FAQ 问题不能为空")
+    if not answer:
+        raise ValueError("FAQ 答案不能为空")
+    with session(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO faq (question, answer, category, origin, created_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (question, answer, category, origin, created_by.strip(), _now()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_faq(category: str | None = None, db_path: str | Path | None = None) -> list[dict]:
+    sql = "SELECT * FROM faq"
+    args: list[object] = []
+    if category:
+        sql += " WHERE category = ?"
+        args.append(category)
+    sql += " ORDER BY id"
+    with session(db_path) as conn:
+        rows = conn.execute(sql, args).fetchall()
+    return [dict(r) for r in rows]
+
+
+def search_faq(
+    query: str,
+    limit: int = 3,
+    min_score: float = 0.2,
+    db_path: str | Path | None = None,
+) -> list[tuple[float, dict]]:
+    """FAQ 搜索：字符 bigram 重叠系数，和查重同一把尺子（不需要模型）。
+
+    query 短但 FAQ 问题长时没有偏置——重叠系数除以较短集合，
+    学生打「参考文献格式」也能命中「参考文献著录格式怎么排？」。
+    """
+    target = _bigrams(query)
+    if not target:
+        return []
+    hits: list[tuple[float, dict]] = []
+    for row in list_faq(db_path=db_path):
+        other = _bigrams(row["question"])
+        if not other:
+            continue
+        score = len(target & other) / min(len(target), len(other))
+        if score >= min_score:
+            hits.append((score, row))
+    hits.sort(key=lambda x: -x[0])
+    return hits[:limit]

@@ -238,15 +238,26 @@ def _ask_form(actor, thesis: str, advisor: str, refresh) -> None:
         if len(text) < 5:
             similar_box.set_content("")
             return
+        # 第零层：常见问题知识库（FAQ）—— 高频格式问题先自助，不用等老师
+        faq_hits = qa_store.search_faq(text, limit=2)
         # 第一层：查重只在自己问过的问题里找（隐私边界，沿用老规矩）
         mine = qa_store.list_records(student=actor.name)
         hits = qa_store.find_similar(text, mine)
         # 第二层：公开沉淀库推荐 —— 已答复的公开问答对所有人可见，
         # 能直接抄走答案就不必排队等答复（别人的隐私记录依然不进参照物）。
         pool_hits = qa_store.find_similar(text, pool, limit=3)
-        if not hits and not pool_hits:
+        if not hits and not pool_hits and not faq_hits:
             similar_box.set_content("")
             return
+        faq_html = ""
+        if faq_hits:
+            faq_rows = "".join(
+                f'<div class="rec"><div class="q">（知识库 · {kit.esc(f["category"])}）{kit.esc(f["question"])}</div>'
+                f'<div class="answer"><div>{kit.esc(f["answer"][:130])}'
+                f'{"……" if len(f["answer"]) > 130 else ""}</div></div></div>'
+                for _s, f in faq_hits
+            )
+            faq_html = f'<div class="ok-line">知识库命中 {len(faq_hits)} 条常见问题 —— 先看答案，不用等老师：</div>{faq_rows}'
         lib_html = ""
         if pool_hits:
             lib_rows = "".join(
@@ -270,7 +281,7 @@ def _ask_form(actor, thesis: str, advisor: str, refresh) -> None:
                 for score, r in hits
             )
             mine_html = f'<div class="warn-line">这个问题你自己问过 {len(hits)} 次，先看有没有现成答案：</div>{mine_rows}'
-        similar_box.set_content(lib_html + mine_html)
+        similar_box.set_content(faq_html + lib_html + mine_html)
 
     question_box.on_value_change(on_question)
 
@@ -539,6 +550,23 @@ def _open_pool() -> None:
     sel = kit.select("按分类筛选", cats, value="全部", width="220px")
     sel.on_value_change(lambda e: (holder.update(cat=e.value or "全部"), render_table()))
     render_table()
+
+    # ── 常见问题知识库（FAQ）：可搜索，学生先自助 ──
+    def faq_html(q: str = "") -> str:
+        hits = [f for _s, f in qa_store.search_faq(q, limit=6)] if q else qa_store.list_faq()[:8]
+        if not hits:
+            return '<div class="note">没有匹配的常见问题——换个说法再试，或者直接提问。</div>'
+        return "".join(
+            f'<div class="rec"><div class="q">{kit.esc(f["question"])} '
+            f'<span class="note">· {kit.esc(f["category"])}</span></div>'
+            f'<div class="answer"><div>{kit.esc(f["answer"])}</div></div></div>'
+            for f in hits
+        )
+
+    with ui.expansion("常见问题知识库 · 先搜再问").classes("rec-x"):
+        fsearch = kit.text_input("搜索知识库（例如：参考文献、图表编号、摘要）")
+        fq_box = ui.html(faq_html(""))
+        fsearch.on_value_change(lambda e: fq_box.set_content(faq_html((e.value or "").strip())))
 
 
 # ================================================================== 老师
