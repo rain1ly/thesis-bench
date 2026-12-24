@@ -230,7 +230,8 @@ def _plan_panel(student: str, records, latest, refresh) -> None:
                 sub_btn = kit.line_button("提交自评", primary=True)
                 cfg = load_config()
                 ai_btn = kit.line_button("让 AI 评委追问")
-                ai_btn.enabled = bool(prev and cfg.configured)
+                if not (prev and cfg.configured):
+                    ai_btn.disable()
                 if not cfg.configured:
                     ui.html('<span class="note">AI 追问需要先配置模型密钥</span>')
                 elif not prev:
@@ -268,47 +269,52 @@ def _plan_panel(student: str, records, latest, refresh) -> None:
 
             sub_btn.on_click(submit)
 
-            async def ask_ai(_e=None, out_box=out) -> None:
-                attempt = rehearsal_store.latest_by_question(rehearsal_store.list_attempts(student=student)).get(q.text)
+            # 注意：这里必须用「默认参数」把本题的 q / out / live / 按钮绑死在当前这一轮，
+            # 不能直接引用循环变量 —— 循环结束后 q 指向最后一题，之前所有按钮点下去
+            # 都去查最后一题的作答（查到 None → 永远提示「先提交一次作答」），
+            # 流式输出也会打到最后一题的元素上（线上 bug：预演台 AI 追问没反应）。
+            async def ask_ai(_e=None, out_box=out, question=q, live_el=live, btn_el=ai_btn) -> None:
+                attempt = rehearsal_store.latest_by_question(
+                    rehearsal_store.list_attempts(student=student)
+                ).get(question.text)
                 if not attempt:
                     kit.notify("先提交一次作答，AI 才有东西可追问", type="warning")
                     return
                 # 防误触（第二梯队⑥）：生成期间禁用，文本同步变化
-                ai_btn.disable()
-                ai_btn.text = "评委思考中…"
+                btn_el.disable()
+                btn_el.text = "评委思考中…"
                 try:
-                    await _ask_ai_inner(out_box)
+                    out_box.set_content('<div class="note">评委正在读你的回答，逐字返回…</div>')
+                    await asyncio.sleep(0)
+                    live_el.style("display:block")
+                    live_el.text = ""
+                    text = await kit.stream_into(
+                        live_el,
+                        chat_stream(
+                            load_config(),
+                            FOLLOWUP_SYSTEM_PROMPT,
+                            _followup_user(
+                                question.text,
+                                tuple(p.name for p in question.points),
+                                attempt.answer,
+                            ),
+                            max_tokens=300,
+                            temperature=0.4,
+                        ),
+                    )
+                    live_el.style("display:none")
+                    if STREAM_ERROR_MARK in text:
+                        out_box.set_content('<div class="warn-line">追问生成失败，可以先看下面的考察要点自查。</div>')
+                        return
+                    await asyncio.to_thread(rehearsal_store.attach_ai_note, attempt.id, text.strip())
+                    out_box.set_content(
+                        f'<div class="draft"><div class="mono">AI 评委追问（AI 生成，仅供参考）</div>'
+                        f"<div>{kit.esc(text.strip())}</div></div>"
+                    )
                 finally:
-                    ai_btn.enable()
-                    ai_btn.text = "让 AI 评委追问"
-
-            async def _ask_ai_inner(out_box) -> None:
-                attempt = rehearsal_store.latest_by_question(rehearsal_store.list_attempts(student=student)).get(q.text)
-                if not attempt:
-                    kit.notify("先提交一次作答，AI 才有东西可追问", type="warning")
-                    return
-                out_box.set_content('<div class="note">评委正在读你的回答，逐字返回…</div>')
-                await asyncio.sleep(0)
-                live.style("display:block")
-                live.text = ""
-                text = await kit.stream_into(
-                    live,
-                    chat_stream(
-                        load_config(),
-                        FOLLOWUP_SYSTEM_PROMPT,
-                        _followup_user(q.text, tuple(p.name for p in q.points), attempt.answer),
-                        max_tokens=300,
-                        temperature=0.4,
-                    ),
-                )
-                if STREAM_ERROR_MARK in text:
-                    out_box.set_content('<div class="warn-line">追问生成失败，可以先看下面的考察要点自查。</div>')
-                    return
-                await asyncio.to_thread(rehearsal_store.attach_ai_note, attempt.id, text.strip())
-                out_box.set_content(
-                    f'<div class="draft"><div class="mono">AI 评委追问（AI 生成，仅供参考）</div>'
-                    f"<div>{kit.esc(text.strip())}</div></div>"
-                )
+                    live_el.style("display:none")
+                    btn_el.enable()
+                    btn_el.text = "让 AI 评委追问"
 
             ai_btn.on_click(ask_ai)
 
